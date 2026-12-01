@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Optional
 
 import numpy as np
-from aiohttp import WSMsgType, web
+from aiohttp import ClientConnectionResetError, WSMsgType, web
 
 
 # Standard ITU-T G.711 u-law decoding table (256 entries -> int16).
@@ -349,6 +349,65 @@ def _run_batch_transcribe(state: WorkerState, body: bytes, suffix: str) -> str:
         return state.transcribe_file_sync(wav_path)
 
 
+def _segment_rms(samples: np.ndarray) -> float:
+    if len(samples) == 0:
+        return 0.0
+    return float(np.sqrt(np.mean(samples * samples, dtype=np.float64)))
+
+
+def _detect_vad_split(
+    samples: np.ndarray,
+    sample_rate: int = 16000,
+    silence_rms: float = 0.012,
+    min_speech_sec: float = 1.5,
+    trailing_silence_sec: float = 0.75,
+    max_segment_sec: float = 25.0,
+) -> Optional[int]:
+    """
+    Decide if the current realtime audio buffer should commit a completed utterance.
+    Returns the sample index to split at (committing samples[:split_idx]), or None.
+    """
+    n = len(samples)
+    if n < int(sample_rate * min_speech_sec):
+        return None
+
+    # Check if the trailing window is quiet after meaningful speech earlier in the buffer.
+    tail_len = int(sample_rate * trailing_silence_sec)
+    if n > tail_len + int(sample_rate * 0.5):
+        tail = samples[-tail_len:]
+        head = samples[:-tail_len]
+        if _segment_rms(tail) < silence_rms and _segment_rms(head) >= silence_rms * 1.3:
+            return n
+
+    # Hard cap segment length so inference stays fast even during continuous speech.
+    max_len = int(sample_rate * max_segment_sec)
+    if n >= max_len:
+        # Pick the quietest 100ms frame in the last 3 seconds to avoid cutting mid-word.
+        search_len = min(n, int(sample_rate * 3.0))
+        frame = int(sample_rate * 0.1)
+        start = n - search_len
+        best_idx = n
+        best_rms = float("inf")
+        for pos in range(start, n - frame + 1, frame):
+            rms = _segment_rms(samples[pos : pos + frame])
+            if rms < best_rms:
+                best_rms = rms
+                best_idx = pos + frame // 2
+        return best_idx
+
+    return None
+
+
+async def _safe_send_json(ws: web.WebSocketResponse, payload: dict) -> bool:
+    if ws.closed:
+        return False
+    try:
+        await ws.send_json(payload)
+        return True
+    except (ClientConnectionResetError, ConnectionResetError, RuntimeError):
+        return False
+
+
 async def handle_realtime(request: web.Request) -> web.WebSocketResponse:
     state: WorkerState = request.app["state"]
     check_auth(request, state.token)
@@ -357,47 +416,97 @@ async def handle_realtime(request: web.Request) -> web.WebSocketResponse:
     await ws.prepare(request)
 
     if state.model is None:
-        await ws.send_json(
+        await _safe_send_json(
+            ws,
             {
                 "message_type": "error",
                 "error": state.load_error or "Parakeet model is still loading",
-            }
+            },
         )
         await ws.close()
         return ws
 
-    await ws.send_json({"message_type": "session_started", "model": state.model_id})
+    if not await _safe_send_json(ws, {"message_type": "session_started", "model": state.model_id}):
+        return ws
 
-    chunks: list[np.ndarray] = []
-    total_samples = 0
-    last_partial_samples = 0
+    # Shared buffer between the non-blocking WebSocket reader and background transcriber.
+    # Keeping reads decoupled prevents partial-transcription backlogs from blocking `commit`.
+    buf = np.zeros(0, dtype=np.float32)
+    last_partial_len = 0
     last_partial_text = ""
-    # Emit a partial caption every ~0.8s of new audio (12800 samples @ 16kHz).
-    partial_stride_samples = 12800
-    # Cap buffered realtime clip to 5 minutes (4.8M samples @ 16kHz).
-    max_samples = 16000 * 300
+    partial_stride_samples = 12800  # ~0.8s @ 16kHz
+    commit_pending = False
+    reader_done = False
+    wakeup = asyncio.Event()
 
-    async def emit_transcript(is_final: bool) -> None:
-        nonlocal last_partial_samples, last_partial_text
-        if total_samples < 800:
-            if is_final:
-                await ws.send_json({"message_type": "committed_transcript", "text": ""})
-            return
-        audio = np.concatenate(chunks)
+    async def run_inference(audio: np.ndarray) -> str:
         async with state.inference_lock:
             state.active_jobs += 1
             try:
-                text = await asyncio.to_thread(state.transcribe_samples_sync, audio)
+                return await asyncio.to_thread(state.transcribe_samples_sync, audio)
             finally:
                 state.active_jobs = max(0, state.active_jobs - 1)
-        if is_final:
-            state.completed_jobs += 1
-            await ws.send_json({"message_type": "committed_transcript", "text": text})
-        else:
-            last_partial_samples = total_samples
-            if text and text != last_partial_text:
-                last_partial_text = text
-                await ws.send_json({"message_type": "partial_transcript", "text": text})
+
+    async def transcriber_loop() -> None:
+        nonlocal buf, last_partial_len, last_partial_text, commit_pending
+        while True:
+            await wakeup.wait()
+            wakeup.clear()
+
+            if commit_pending:
+                commit_pending = False
+                audio = buf
+                buf = np.zeros(0, dtype=np.float32)
+                last_partial_len = 0
+                last_partial_text = ""
+                if len(audio) < 800:
+                    await _safe_send_json(ws, {"message_type": "committed_transcript", "text": ""})
+                else:
+                    text = await run_inference(audio)
+                    state.completed_jobs += 1
+                    await _safe_send_json(ws, {"message_type": "committed_transcript", "text": text})
+                if reader_done and len(buf) == 0 and not commit_pending:
+                    break
+                if len(buf) > 0 or commit_pending:
+                    wakeup.set()
+                continue
+
+            if reader_done:
+                break
+
+            if len(buf) < 800:
+                continue
+
+            # Check if a completed utterance should be committed mid-stream so the active
+            # buffer stays short and durable even during multi-minute dictations.
+            split_idx = _detect_vad_split(buf)
+            if split_idx is not None:
+                segment = buf[:split_idx]
+                buf = buf[split_idx:]
+                last_partial_len = 0
+                last_partial_text = ""
+                text = await run_inference(segment)
+                state.completed_jobs += 1
+                if text:
+                    await _safe_send_json(ws, {"message_type": "committed_transcript", "text": text})
+                if commit_pending or len(buf) >= partial_stride_samples:
+                    wakeup.set()
+                continue
+
+            # Opportunistic partial caption on the current short segment.
+            if len(buf) - last_partial_len >= partial_stride_samples:
+                snapshot = buf.copy()
+                snap_len = len(snapshot)
+                text = await run_inference(snapshot)
+                last_partial_len = snap_len
+                # Do not emit a stale partial if a final commit arrived during inference.
+                if not commit_pending and text and text != last_partial_text:
+                    last_partial_text = text
+                    await _safe_send_json(ws, {"message_type": "partial_transcript", "text": text})
+                if commit_pending:
+                    wakeup.set()
+
+    worker_task = asyncio.create_task(transcriber_loop())
 
     try:
         async for msg in ws:
@@ -405,7 +514,7 @@ async def handle_realtime(request: web.Request) -> web.WebSocketResponse:
                 try:
                     payload = json.loads(msg.data)
                 except json.JSONDecodeError:
-                    await ws.send_json({"message_type": "error", "error": "Invalid JSON frame"})
+                    await _safe_send_json(ws, {"message_type": "error", "error": "Invalid JSON frame"})
                     continue
 
                 msg_type = payload.get("message_type") or payload.get("type")
@@ -422,44 +531,27 @@ async def handle_realtime(request: web.Request) -> web.WebSocketResponse:
                         else:
                             arr = decode_pcm16_to_float32_16k(raw, sample_rate)
                         if len(arr) > 0:
-                            remaining = max_samples - total_samples
-                            if remaining <= 0:
-                                await emit_transcript(is_final=True)
-                                chunks.clear()
-                                total_samples = 0
-                                last_partial_samples = 0
-                                last_partial_text = ""
-                                remaining = max_samples
-                            take = arr[:remaining]
-                            chunks.append(take)
-                            total_samples += len(take)
-                            if total_samples >= max_samples and not commit:
-                                await emit_transcript(is_final=True)
-                                chunks.clear()
-                                total_samples = 0
-                                last_partial_samples = 0
-                                last_partial_text = ""
+                            buf = arr if len(buf) == 0 else np.concatenate((buf, arr))
+                            if len(buf) - last_partial_len >= partial_stride_samples:
+                                wakeup.set()
 
                     if commit:
-                        await emit_transcript(is_final=True)
-                        chunks.clear()
-                        total_samples = 0
-                        last_partial_samples = 0
-                        last_partial_text = ""
-                    elif total_samples - last_partial_samples >= partial_stride_samples:
-                        await emit_transcript(is_final=False)
+                        commit_pending = True
+                        wakeup.set()
                 elif msg_type == "commit":
-                    await emit_transcript(is_final=True)
-                    chunks.clear()
-                    total_samples = 0
-                    last_partial_samples = 0
-                    last_partial_text = ""
+                    commit_pending = True
+                    wakeup.set()
             elif msg.type == WSMsgType.ERROR:
                 break
     except Exception as exc:
-        if not ws.closed:
-            await ws.send_json({"message_type": "error", "error": str(exc)})
+        await _safe_send_json(ws, {"message_type": "error", "error": str(exc)})
     finally:
+        reader_done = True
+        wakeup.set()
+        try:
+            await asyncio.wait_for(worker_task, timeout=15.0)
+        except Exception:
+            worker_task.cancel()
         if not ws.closed:
             await ws.close()
     return ws
