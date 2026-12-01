@@ -15,6 +15,13 @@ import {
   saveSettings,
 } from '../src/settings.mjs';
 import { resolveUvRelease, selectBackend } from '../src/worker-manager.mjs';
+import {
+  buildActivateParakeetPatch,
+  buildProviderBackup,
+  buildRestoreProviderPatch,
+  buildSwitchProviderPatch,
+  getRoutingState,
+} from '../src/routing.mjs';
 
 test('custom dictionary applies longest-phrase-first and respects wholeWord', () => {
   const dict = [
@@ -106,4 +113,40 @@ test('Python worker syntax is valid', () => {
   execFileSync('python3', ['-m', 'py_compile', path.resolve('worker/parakeet_worker.py')], {
     stdio: 'pipe',
   });
+});
+
+test('dictation routing reads and writes talk.transcription.provider without touching voice-call', () => {
+  const cfg = {
+    talk: { transcription: { provider: 'elevenlabs' } },
+    tools: {
+      media: {
+        models: [{ provider: 'openai', model: 'gpt-4o-mini', capabilities: ['image'] }],
+      },
+    },
+    plugins: {
+      entries: {
+        'voice-call': { config: { streaming: { provider: 'deepgram' } } },
+      },
+    },
+  };
+
+  assert.equal(getRoutingState(cfg, { activeProvider: 'deepgram' }).activeProvider, 'elevenlabs');
+
+  const backup = buildProviderBackup(cfg, null, '2026-12-01T00:00:00.000Z');
+  assert.equal(backup.talkProvider, 'elevenlabs');
+
+  const activate = buildActivateParakeetPatch(cfg, 'mlx-community/parakeet-tdt-0.6b-v3');
+  assert.deepEqual(activate.patch.talk, { transcription: { provider: 'parakeet-local' } });
+  assert.equal(activate.patch.plugins, undefined);
+  assert.equal(activate.patch.tools.media.models[0].provider, 'parakeet-local');
+  assert.equal(activate.patch.tools.media.models[1].provider, 'openai');
+
+  const switched = buildSwitchProviderPatch('elevenlabs', cfg, backup);
+  assert.deepEqual(switched.patch.talk, { transcription: { provider: 'elevenlabs' } });
+  assert.equal(switched.patch.plugins, undefined);
+  assert.deepEqual(switched.replacePaths, ['tools.media.models']);
+
+  const restored = buildRestoreProviderPatch(backup);
+  assert.deepEqual(restored.patch.talk, { transcription: { provider: 'elevenlabs' } });
+  assert.equal(restored.patch.plugins, undefined);
 });

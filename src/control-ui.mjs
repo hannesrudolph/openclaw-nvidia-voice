@@ -1,6 +1,13 @@
 import { defineControlUiPlugin } from 'openclaw/plugin-sdk/control-ui';
 import { createFeatureClient } from 'openclaw/plugin-sdk/feature-contract';
 import { contract } from './contract.mjs';
+import {
+  buildActivateParakeetPatch,
+  buildProviderBackup,
+  buildRestoreProviderPatch,
+  buildSwitchProviderPatch,
+  getRoutingState as resolveRoutingState,
+} from './routing.mjs';
 import './control-ui.css';
 
 function el(tag, text, className) {
@@ -194,27 +201,17 @@ function mountParakeetPage(container, initialContext) {
     if (routing.activeProvider) {
       add(routing.activeProvider, PROVIDER_LABELS[routing.activeProvider] || routing.activeProvider);
     }
-    if (state?.settings?.providerBackup?.streamingProvider) {
-      const prev = state.settings.providerBackup.streamingProvider;
-      add(prev, PROVIDER_LABELS[prev] || prev);
+    const backupPrev =
+      state?.settings?.providerBackup?.talkProvider ||
+      state?.settings?.providerBackup?.streamingProvider;
+    if (backupPrev) {
+      add(backupPrev, PROVIDER_LABELS[backupPrev] || backupPrev);
     }
     return Array.from(byId.values());
   }
 
   function getRoutingState() {
-    const mediaModels = gatewayConfig?.tools?.media?.models || [];
-    const firstAudio = mediaModels.find((m) => !m.capabilities || m.capabilities.includes('audio'));
-    const streamingProvider =
-      gatewayConfig?.plugins?.entries?.['voice-call']?.config?.streaming?.provider ||
-      talkCatalog?.activeProvider ||
-      null;
-    return {
-      activeProvider: streamingProvider,
-      isBatchLocal: firstAudio?.provider === 'parakeet-local',
-      isStreamingLocal: streamingProvider === 'parakeet-local',
-      isFullyActive:
-        firstAudio?.provider === 'parakeet-local' && streamingProvider === 'parakeet-local',
-    };
+    return resolveRoutingState(gatewayConfig, talkCatalog);
   }
 
   function isDeferredSaveError(err) {
@@ -263,34 +260,14 @@ function mountParakeetPage(container, initialContext) {
         return;
       }
       await refreshGatewayConfig();
-      const patch = {
-        plugins: {
-          entries: {
-            'voice-call': {
-              config: {
-                streaming: { provider: targetProvider },
-              },
-            },
-          },
-        },
-      };
-      // If Parakeet was previously set as the first batch audio model, restore backup or drop it.
-      const backup = state?.settings?.providerBackup;
-      if (backup?.mediaModels !== undefined && backup?.mediaModels !== null) {
-        patch.tools = { media: { models: backup.mediaModels } };
-      } else {
-        const mediaModels = gatewayConfig?.tools?.media?.models || [];
-        if (mediaModels.some((m) => m.provider === 'parakeet-local')) {
-          patch.tools = {
-            media: {
-              models: mediaModels.filter((m) => m.provider !== 'parakeet-local'),
-            },
-          };
-        }
-      }
+      const { patch, replacePaths } = buildSwitchProviderPatch(
+        targetProvider,
+        gatewayConfig,
+        state?.settings?.providerBackup,
+      );
       const { deferred } = await patchGatewayConfig(
         patch,
-        patch.tools?.media?.models ? { replacePaths: ['tools.media.models'] } : {},
+        replacePaths.length ? { replacePaths } : {},
       );
       await refreshAll();
       if (deferred) {
@@ -317,74 +294,25 @@ function mountParakeetPage(container, initialContext) {
 
   async function ensureBackupSaved() {
     if (state?.settings?.providerBackup) return;
-    const backup = {
-      savedAt: new Date().toISOString(),
-      mediaModels: gatewayConfig?.tools?.media?.models ?? null,
-      streamingProvider:
-        gatewayConfig?.plugins?.entries?.['voice-call']?.config?.streaming?.provider ?? null,
-    };
+    const backup = buildProviderBackup(gatewayConfig, talkCatalog);
     state = await invoke('record_provider_backup', { backupJson: JSON.stringify(backup) });
   }
 
   async function wireOpenClawToParakeet() {
     await refreshGatewayConfig();
     await ensureBackupSaved();
-    const nonAudio = (gatewayConfig?.tools?.media?.models || []).filter(
-      (m) => Array.isArray(m.capabilities) && !m.capabilities.includes('audio'),
-    );
-    const nextModels = [
-      {
-        provider: 'parakeet-local',
-        model: state.settings.model,
-        capabilities: ['audio'],
-      },
-      ...nonAudio,
-    ];
-    const res = await patchGatewayConfig(
-      {
-        tools: { media: { audio: { enabled: true }, models: nextModels } },
-        plugins: {
-          entries: {
-            'voice-call': {
-              config: {
-                streaming: { provider: 'parakeet-local' },
-              },
-            },
-          },
-        },
-      },
-      { replacePaths: ['tools.media.models'] },
-    );
+    const { patch, replacePaths } = buildActivateParakeetPatch(gatewayConfig, state.settings.model);
+    const res = await patchGatewayConfig(patch, { replacePaths });
     await refreshGatewayConfig();
     return res;
   }
 
   async function restorePreviousProvider() {
-    const backup = state?.settings?.providerBackup;
-    if (!backup) return;
+    const built = buildRestoreProviderPatch(state?.settings?.providerBackup);
+    if (!built) return;
     try {
-      const patch = {};
-      if (backup.mediaModels !== null) {
-        patch.tools = { media: { models: backup.mediaModels } };
-      }
-      if (backup.streamingProvider !== null) {
-        patch.plugins = {
-          entries: {
-            'voice-call': {
-              config: {
-                streaming: { provider: backup.streamingProvider },
-              },
-            },
-          },
-        };
-      }
-      const cfgRes = await context.host.request('config.get', {});
-      const baseHash = cfgRes?.hash || cfgRes?.baseHash;
-      await context.host.request('config.patch', {
-        raw: JSON.stringify(patch),
-        ...(patch.tools?.media?.models ? { replacePaths: ['tools.media.models'] } : {}),
-        ...(baseHash ? { baseHash } : {}),
-      });
+      const { patch, replacePaths } = built;
+      await patchGatewayConfig(patch, replacePaths.length ? { replacePaths } : {});
       state = await invoke('record_provider_backup', { backupJson: null });
       await refreshAll();
       setBanner('Switched dictation back to your previous provider.', false);

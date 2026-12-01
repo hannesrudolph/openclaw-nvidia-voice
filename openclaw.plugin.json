@@ -2,7 +2,7 @@
   "id": "openclaw-parakeet",
   "name": "NVIDIA Parakeet",
   "description": "Plug-and-play local NVIDIA Parakeet dictation for OpenClaw (macOS, Windows, Linux)",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "activation": {
     "onStartup": true
   },
@@ -55,9 +55,9 @@
     }
   },
   "controlUi": {
-    "entry": "dist/control-ui/9f3cc7cbc544acfd980fddce5cf6c7f434282eaaf8a9b097a6bd705b925b93de/index.js",
+    "entry": "dist/control-ui/c2a920c97808b884669bf64720a3566aff28f089246a9c73790fe422bf0a3646/index.js",
     "styles": [
-      "dist/control-ui/9f3cc7cbc544acfd980fddce5cf6c7f434282eaaf8a9b097a6bd705b925b93de/index.css"
+      "dist/control-ui/c2a920c97808b884669bf64720a3566aff28f089246a9c73790fe422bf0a3646/index.css"
     ]
   },
   "contracts": {
