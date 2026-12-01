@@ -34,8 +34,8 @@ function applySettingsPostProcess(rawText, settings) {
 export function createPlugin({ managerFactory } = {}) {
   const feature = defineFeaturePlugin({
     contract,
-    name: 'NVIDIA Parakeet',
-    description: 'Plug-and-play local NVIDIA Parakeet dictation for OpenClaw (macOS, Windows, Linux)',
+    name: 'Parakeet Local Dictation (Beta)',
+    description: 'Unofficial community beta for local on-device Parakeet speech-to-text dictation (macOS, Windows, Linux)',
     setup(api, events) {
       const pluginConfig = api.pluginConfig || {};
       const stateDir = resolveStateDir(pluginConfig);
@@ -91,7 +91,7 @@ export function createPlugin({ managerFactory } = {}) {
       // Live streaming transcription provider for OpenClaw's built-in chat microphone.
       api.registerRealtimeTranscriptionProvider(({ createRealtimeTranscriptionWebSocketSession }) => ({
         id: 'parakeet-local',
-        label: 'NVIDIA Parakeet (Local)',
+        label: 'Parakeet (Local · Beta)',
         aliases: ['parakeet', 'local-dictation'],
         defaultModel: DEFAULT_MODEL,
         isConfigured: () => Boolean(manager.getRealtimeEndpoint()),
@@ -110,7 +110,7 @@ export function createPlugin({ managerFactory } = {}) {
               const endpoint = await manager.ensureRealtimeEndpoint();
               if (!endpoint) {
                 throw new Error(
-                  'NVIDIA Parakeet is not set up yet. Open the NVIDIA Parakeet plugin page and click Download & Activate.',
+                  'Parakeet Local Dictation is not set up yet. Open the Parakeet Dictation plugin page and click Download & Activate.',
                 );
               }
               return endpoint.url;
@@ -119,8 +119,8 @@ export function createPlugin({ managerFactory } = {}) {
               const endpoint = manager.getRealtimeEndpoint() || (await manager.ensureRealtimeEndpoint());
               return endpoint ? endpoint.headers : {};
             },
-            connectTimeoutMessage: 'NVIDIA Parakeet local worker connection timeout',
-            reconnectLimitMessage: 'NVIDIA Parakeet local worker reconnect limit reached',
+            connectTimeoutMessage: 'Parakeet local worker connection timeout',
+            reconnectLimitMessage: 'Parakeet local worker reconnect limit reached',
             sendAudio: (audio, transport) => {
               transport.sendJson({
                 message_type: 'input_audio_chunk',
@@ -146,7 +146,7 @@ export function createPlugin({ managerFactory } = {}) {
                 return;
               }
               if (event.message_type === 'error' || typeof event.error === 'string') {
-                const err = new Error(event.error || 'NVIDIA Parakeet realtime error');
+                const err = new Error(event.error || 'Parakeet local realtime error');
                 if (!transport.isReady()) {
                   transport.failConnect(err);
                 } else {

@@ -1,10 +1,10 @@
 {
-  "name": "openclaw-parakeet",
-  "version": "1.0.2",
+  "name": "@hannesrudolph/openclaw-parakeet",
+  "version": "0.5.0-beta.1",
   "private": false,
   "type": "module",
   "license": "MIT",
-  "description": "One-click local NVIDIA Parakeet dictation for OpenClaw (macOS Apple Silicon MLX, Windows/Linux NVIDIA CUDA, and cross-platform ONNX CPU) — zero cloud audio.",
+  "description": "Unofficial community beta plugin for local on-device Parakeet speech-to-text dictation in OpenClaw (macOS Apple Silicon MLX, Windows/Linux CUDA, and CPU) — zero cloud audio.",
   "repository": {
     "type": "git",
     "url": "https://github.com/hannesrudolph/openclaw-parakeet.git"
@@ -28,7 +28,15 @@
     "extensions": [
       "./dist/index.js"
     ],
-    "controlUi": "./src/control-ui.mjs"
+    "controlUi": "./src/control-ui.mjs",
+    "compat": {
+      "pluginApi": ">=2026.11.0",
+      "minGatewayVersion": "2026.11.0"
+    },
+    "build": {
+      "openclawVersion": "2026.11.12",
+      "pluginSdkVersion": "2026.11.12"
+    }
   },
   "dependencies": {
     "typebox": "^1.0.27",

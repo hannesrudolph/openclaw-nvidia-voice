@@ -168,7 +168,7 @@ function mountParakeetPage(container, initialContext) {
   }
 
   const PROVIDER_LABELS = {
-    'parakeet-local': 'NVIDIA Parakeet (Local)',
+    'parakeet-local': 'Parakeet (Local · Beta)',
     elevenlabs: 'ElevenLabs',
     openai: 'OpenAI',
     deepgram: 'Deepgram',
@@ -188,7 +188,7 @@ function mountParakeetPage(container, initialContext) {
     };
 
     if (state?.installed) {
-      add('parakeet-local', 'NVIDIA Parakeet (Local)');
+      add('parakeet-local', 'Parakeet (Local · Beta)');
     }
     for (const p of talkCatalog?.providers || []) {
       if (p?.configured) add(p.id, PROVIDER_LABELS[p.id] || p.label || p.id);
@@ -327,14 +327,14 @@ function mountParakeetPage(container, initialContext) {
   async function runDownloadOrActivate() {
     try {
       if (state.installed && state.worker.ready) {
-        setBanner('Activating NVIDIA Parakeet for dictation…', false);
+        setBanner('Activating Parakeet Local Dictation…', false);
         await wireOpenClawToParakeet();
         await refreshAll();
-        setBanner('NVIDIA Parakeet is active for dictation.', false);
+        setBanner('Parakeet Local Dictation is active.', false);
         return;
       }
       autoActivatePending = true;
-      setBanner('Downloading NVIDIA Parakeet and starting local runtime…', false);
+      setBanner('Downloading Parakeet model and starting local runtime…', false);
       state = await invoke('setup', { model: draftModel || state.settings.model });
       schedulePoll();
       render();
@@ -487,7 +487,7 @@ function mountParakeetPage(container, initialContext) {
           autoActivatePending = false;
           try {
             await wireOpenClawToParakeet();
-            setBanner('NVIDIA Parakeet is ready and active for dictation.', false);
+            setBanner('Parakeet Local Dictation is ready and active.', false);
           } catch (err) {
             setBanner(
               `Model is ready, but activating dictation failed: ${err instanceof Error ? err.message : String(err)}`,
@@ -582,7 +582,7 @@ function mountParakeetPage(container, initialContext) {
       el('h2', 'Set up local dictation on this device'),
       el(
         'p',
-        `Downloads the NVIDIA Parakeet speech model once so OpenClaw can transcribe speech privately using ${host.accelerator || 'local hardware'}.`,
+        `Downloads the open-weight Parakeet speech model (CC-BY-4.0) once so OpenClaw can transcribe speech privately using ${host.accelerator || 'local hardware'}.`,
         'pk-muted',
       ),
     );
@@ -950,12 +950,12 @@ function mountParakeetPage(container, initialContext) {
 
     const header = el('header', undefined, 'pk-header');
     header.append(
-      el('h1', 'NVIDIA Parakeet'),
+      el('h1', 'Parakeet Local Dictation (Beta)'),
       el(
         'p',
         state?.host?.accelerator
-          ? `On-device speech-to-text for OpenClaw · ${state.host.accelerator}`
-          : 'On-device speech-to-text for OpenClaw (macOS, Windows, Linux).',
+          ? `Unofficial community beta · On-device speech-to-text for OpenClaw · ${state.host.accelerator}`
+          : 'Unofficial community beta · On-device speech-to-text for OpenClaw (macOS, Windows, Linux).',
         'pk-subtitle',
       ),
     );
@@ -1017,12 +1017,12 @@ export default defineControlUiPlugin({
   activate(host) {
     const unregisterPage = host.ui.registerPage({
       id: 'parakeet',
-      label: 'NVIDIA Parakeet',
+      label: 'Parakeet Dictation',
       mount: mountParakeetPage,
     });
     const unregisterNav = host.ui.registerNavigation({
       id: 'parakeet',
-      label: 'NVIDIA Parakeet',
+      label: 'Parakeet Dictation',
       page: { id: 'parakeet' },
       icon: 'mic',
       order: 45,

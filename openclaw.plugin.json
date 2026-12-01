@@ -1,8 +1,11 @@
 {
   "id": "openclaw-parakeet",
-  "name": "NVIDIA Parakeet",
-  "description": "Plug-and-play local NVIDIA Parakeet dictation for OpenClaw (macOS, Windows, Linux)",
-  "version": "1.0.2",
+  "name": "Parakeet Local Dictation (Beta)",
+  "description": "Unofficial community beta for local on-device Parakeet speech-to-text dictation (macOS, Windows, Linux)",
+  "version": "0.5.0-beta.1",
+  "categories": [
+    "voice"
+  ],
   "activation": {
     "onStartup": true
   },
@@ -55,12 +58,28 @@
     }
   },
   "controlUi": {
-    "entry": "dist/control-ui/c2a920c97808b884669bf64720a3566aff28f089246a9c73790fe422bf0a3646/index.js",
+    "entry": "dist/control-ui/1fda231d3a4b122fa7845f61139a1cf80bd466342b81c4f61e7dd7708230609c/index.js",
     "styles": [
-      "dist/control-ui/c2a920c97808b884669bf64720a3566aff28f089246a9c73790fe422bf0a3646/index.css"
+      "dist/control-ui/1fda231d3a4b122fa7845f61139a1cf80bd466342b81c4f61e7dd7708230609c/index.css"
     ]
   },
+  "mediaUnderstandingProviderMetadata": {
+    "parakeet-local": {
+      "capabilities": [
+        "audio"
+      ],
+      "defaultModels": {
+        "audio": "mlx-community/parakeet-tdt-0.6b-v3"
+      }
+    }
+  },
   "contracts": {
-    "tools": []
+    "tools": [],
+    "mediaUnderstandingProviders": [
+      "parakeet-local"
+    ],
+    "realtimeTranscriptionProviders": [
+      "parakeet-local"
+    ]
   }
 }
