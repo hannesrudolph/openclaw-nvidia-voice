@@ -155,7 +155,8 @@ export function createPlugin({ managerFactory } = {}) {
                 return;
               }
               if (event.message_type === 'partial_transcript' && event.text) {
-                req.onPartial?.(applySettingsPostProcess(event.text, manager.getSettings()));
+                const partialText = applySettingsPostProcess(event.text, manager.getSettings());
+                if (partialText) req.onPartial?.(partialText);
                 return;
               }
               if (event.message_type === 'committed_transcript') {

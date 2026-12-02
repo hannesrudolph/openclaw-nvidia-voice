@@ -46,7 +46,10 @@ export function applyCustomDictionary(text, entries) {
 
 export function postProcessTranscript(rawText, options = {}) {
   if (typeof rawText !== 'string') return '';
-  let text = rawText;
+  // The ASR decoder can emit its unknown-token sentinel, including long runs.
+  // Remove only that reserved token; preserve other bracketed/dictated text.
+  let text = rawText.replace(/(?:<unk>)+/g, ' ');
+  if (!text.trim()) return '';
 
   if (options.removeFillers) {
     text = text.replace(FILLER_PATTERN, '');

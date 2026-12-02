@@ -173,3 +173,10 @@ test('dictation routing reads and writes talk.transcription.provider without tou
   assert.deepEqual(restored.patch.talk, { transcription: { provider: 'elevenlabs' } });
   assert.equal(restored.patch.plugins, undefined);
 });
+
+test('unknown decoder tokens cannot flood the composer or swallow adjacent speech', () => {
+  const run = '<unk>'.repeat(128);
+  assert.equal(postProcessTranscript(`Okay, so now it works? ${run}`), 'Okay, so now it works?');
+  assert.equal(postProcessTranscript(run, { collapseWhitespace: false, trimWhitespace: false }), '');
+  assert.equal(postProcessTranscript('before<unk>after <tag>'), 'before after <tag>');
+});

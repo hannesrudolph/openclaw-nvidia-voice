@@ -184,7 +184,8 @@ function applyCustomDictionary(text, entries) {
 }
 function postProcessTranscript(rawText, options = {}) {
   if (typeof rawText !== "string") return "";
-  let text = rawText;
+  let text = rawText.replace(/(?:<unk>)+/g, " ");
+  if (!text.trim()) return "";
   if (options.removeFillers) {
     text = text.replace(FILLER_PATTERN, "");
   }
@@ -1497,7 +1498,8 @@ function createPlugin({ managerFactory } = {}) {
                 return;
               }
               if (event.message_type === "partial_transcript" && event.text) {
-                req.onPartial?.(applySettingsPostProcess(event.text, manager.getSettings()));
+                const partialText = applySettingsPostProcess(event.text, manager.getSettings());
+                if (partialText) req.onPartial?.(partialText);
                 return;
               }
               if (event.message_type === "committed_transcript") {
