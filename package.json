@@ -1,6 +1,6 @@
 {
   "name": "@hannesrudolph/openclaw-parakeet",
-  "version": "0.5.0-beta.1",
+  "version": "0.5.0-beta.2",
   "private": false,
   "type": "module",
   "license": "MIT",
@@ -17,12 +17,14 @@
     "dist/",
     "worker/",
     "openclaw.plugin.json",
-    "README.md"
+    "README.md",
+    "scripts/check-dictation.mjs"
   ],
   "scripts": {
     "build": "node scripts/build.mjs",
     "test": "node --test test/*.test.mjs",
-    "validate": "openclaw plugins validate --root . --json"
+    "validate": "openclaw plugins validate --root . --json",
+    "check:dictation": "node scripts/check-dictation.mjs"
   },
   "openclaw": {
     "extensions": [

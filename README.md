@@ -1,6 +1,6 @@
 # Parakeet Local Dictation for OpenClaw (`@hannesrudolph/openclaw-parakeet`) — Unofficial Beta
 
-> **Unofficial Community Beta (`v0.5.0-beta.1`)**
+> **Unofficial Community Beta (`v0.5.0-beta.2`)**
 > This is an independent community-maintained beta plugin for running open-weight **Parakeet** speech-to-text models (released under [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/legalcode.en) by NVIDIA) locally in OpenClaw. It is **not** an official NVIDIA product and is not affiliated with, endorsed by, or sponsored by NVIDIA Corporation.
 
 Plug-and-play local **Parakeet** speech-to-text dictation for OpenClaw on **macOS, Windows, and Linux** (Apple Silicon MLX, CUDA GPUs, and CPU) — with zero cloud audio.
@@ -20,6 +20,12 @@ openclaw plugins install git:https://github.com/hannesrudolph/openclaw-parakeet
 ```
 
 After installing, open **Parakeet Dictation** in the OpenClaw Control UI and click **Download & Activate**.
+
+## If dictation stops after an OpenClaw upgrade
+
+From the plugin directory, run `npm run check:dictation -- <profile>` (omit the profile for the default). This checks the **running Gateway**, not just the installed files. It does not record audio or change settings.
+
+If the Gateway reports `missing-openclaw-peer-link`, the plugin could not load against the current host SDK. Repair the plugin installation with the CLI for that Gateway and reload Parakeet; do not remove its peer dependency or switch to a cloud transcription provider. The worker, model cache, and microphone permission are separate from this error. Repeat the readiness check after repair.
 
 ## What this plugin does
 
