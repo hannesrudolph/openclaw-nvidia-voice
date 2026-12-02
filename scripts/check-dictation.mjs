@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 export function checkDictation(call) {
   const inspection = call(['plugins', 'inspect', 'openclaw-parakeet', '--runtime', '--json']);
   const runtime = inspection.gatewayRuntime;
-  if (runtime?.state !== 'loaded') {
+  if (runtime?.state !== 'active') {
     throw new Error(`Gateway plugin ${runtime?.state ?? 'status unknown'}: ${runtime?.error || 'inspect the live Gateway diagnostics'}`);
   }
   const { transcription } = call(['gateway', 'call', 'talk.catalog', '--json']);

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { checkDictation } from '../scripts/check-dictation.mjs';
-const loaded = { gatewayRuntime: { state: 'loaded' } };
+const loaded = { gatewayRuntime: { state: 'active' } };
 const run = (...answers) => checkDictation(() => answers.shift());
 test('reports a rejected host peer before checking the selected provider', () => {
   assert.throws(() => run({gatewayRuntime: {state: 'unloaded', error: 'missing-openclaw-peer-link'}}), /missing-openclaw-peer-link/);
