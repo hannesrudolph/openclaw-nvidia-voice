@@ -11,7 +11,9 @@ const parakeet = 'mlx-community/parakeet-tdt-0.6b-v3';
 test('Nemotron is opt-in on MLX, never an ONNX or default model', () => {
   assert.equal(getModelCatalog('mlx')[0].id, parakeet);
   assert.equal(getModelCatalog('mlx').find(m => m.id === NEMOTRON_MODEL)?.license, 'OpenMDW 1.1');
-  for (const backend of ['onnx-cpu', 'onnx-cuda']) assert.ok(!getModelCatalog(backend).some(m => m.id === NEMOTRON_MODEL));
+  const streaming = 'mlx-community/nemotron-3.5-asr-streaming-0.6b-8bit';
+  assert.equal(getModelCatalog('mlx').find(m => m.id === streaming)?.license, 'NVIDIA Open Model License');
+  for (const backend of ['onnx-cpu', 'onnx-cuda']) assert.ok(!getModelCatalog(backend).some(m => [NEMOTRON_MODEL, streaming].includes(m.id)));
 });
 
 test('optional setup and cached switches preserve the existing Parakeet interpreter', { skip: !isAppleSilicon() }, async t => {

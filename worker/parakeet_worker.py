@@ -26,7 +26,9 @@ import numpy as np
 from aiohttp import ClientConnectionResetError, WSMsgType, web
 
 
-NEMOTRON_MODEL = json.loads(Path(__file__).with_name("nemotron.json").read_text())["id"]
+NEMOTRON_CONFIG = json.loads(Path(__file__).with_name("nemotron.json").read_text())
+NEMOTRON_MODEL = NEMOTRON_CONFIG["id"]
+NEMOTRON_IDS = {NEMOTRON_MODEL, *(m["id"] for m in NEMOTRON_CONFIG["alternatives"])}
 
 
 # Standard ITU-T G.711 u-law decoding table (256 entries -> int16).
@@ -179,7 +181,7 @@ def _infer_onnx_model_name(local_path: str) -> str:
 class WorkerState:
     def __init__(self, model_id: str, token: str, max_queue_depth: int, backend: str = "mlx"):
         self.model_id = model_id
-        self.is_nemotron = model_id == NEMOTRON_MODEL
+        self.is_nemotron = model_id in NEMOTRON_IDS
         self.token = token
         self.backend = backend
         self.device_label = "mlx-apple-silicon" if backend == "mlx" else backend

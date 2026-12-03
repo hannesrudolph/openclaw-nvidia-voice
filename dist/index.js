@@ -214,11 +214,21 @@ var nemotron_default = {
   package: "mlx-audio[stt]==0.6.9",
   label: "Nemotron Labs Unified ASR 0.6B (8-bit \xB7 25 languages)",
   approxSizeGb: 0.744,
-  license: "OpenMDW 1.1"
+  license: "OpenMDW 1.1",
+  alternatives: [
+    {
+      id: "mlx-community/nemotron-3.5-asr-streaming-0.6b-8bit",
+      label: "Nemotron 3.5 ASR Streaming 0.6B (8-bit \xB7 40 locales)",
+      approxSizeGb: 0.756,
+      license: "NVIDIA Open Model License",
+      languages: "40 language locales"
+    }
+  ]
 };
 
 // src/settings.mjs
 var NEMOTRON_MODEL = nemotron_default.id;
+var isNemotronModel = (id) => id === nemotron_default.id || nemotron_default.alternatives.some((model) => model.id === id);
 var NEMOTRON_PACKAGE = nemotron_default.package;
 var MLX_MODEL_CATALOG = [
   {
@@ -243,7 +253,8 @@ var MLX_MODEL_CATALOG = [
     runtime: "mlx-audio",
     languages: "25 European languages",
     recommended: false
-  }
+  },
+  ...nemotron_default.alternatives.map((model) => ({ ...model, runtime: "mlx-audio", recommended: false }))
 ];
 var ONNX_MODEL_CATALOG = [
   {
@@ -669,7 +680,7 @@ function createWorkerManager({ stateDir, pluginConfig = {}, onChange = () => {
     }
   }
   function runtimeFor(model = settings.model) {
-    const nemotron = model === NEMOTRON_MODEL;
+    const nemotron = isNemotronModel(model);
     const dir = path2.join(stateDir, nemotron ? "venv-nemotron" : "venv");
     return {
       dir,
@@ -679,8 +690,8 @@ function createWorkerManager({ stateDir, pluginConfig = {}, onChange = () => {
     };
   }
   function assertSupportedModel(model) {
-    if (model === NEMOTRON_MODEL && backendPlan.backend !== "mlx") {
-      throw new Error("Nemotron Labs Unified ASR requires macOS on Apple Silicon.");
+    if (isNemotronModel(model) && backendPlan.backend !== "mlx") {
+      throw new Error("Nemotron ASR requires macOS on Apple Silicon.");
     }
   }
   function isVenvInstalled(model = settings.model) {
@@ -700,7 +711,7 @@ function createWorkerManager({ stateDir, pluginConfig = {}, onChange = () => {
     }
     const slug = backendPlan.backend === "mlx" ? modelCacheSlug(modelId) : onnxHubRepoSlug(modelId);
     const hubModelDir = path2.join(hfCacheDir, "hub", slug);
-    if (modelId === NEMOTRON_MODEL) {
+    if (isNemotronModel(modelId)) {
       try {
         const revision = fs2.readFileSync(path2.join(hubModelDir, "refs", "main"), "utf8").trim();
         if (!/^[0-9a-f]{40}$/.test(revision)) return false;
@@ -1181,7 +1192,7 @@ function createWorkerManager({ stateDir, pluginConfig = {}, onChange = () => {
               "--python",
               venvPython,
               "--upgrade",
-              targetModel === NEMOTRON_MODEL ? NEMOTRON_PACKAGE : "parakeet-mlx",
+              isNemotronModel(targetModel) ? NEMOTRON_PACKAGE : "parakeet-mlx",
               "aiohttp",
               "numpy",
               "imageio-ffmpeg"
@@ -1265,7 +1276,7 @@ function createWorkerManager({ stateDir, pluginConfig = {}, onChange = () => {
             venvPython,
             [
               "-c",
-              targetModel === NEMOTRON_MODEL ? 'from mlx_audio.stt import load; import sys; load(sys.argv[1], strict=True); print("MODEL_DOWNLOAD_OK")' : 'from parakeet_mlx import from_pretrained; import sys; from_pretrained(sys.argv[1]); print("MODEL_DOWNLOAD_OK")',
+              isNemotronModel(targetModel) ? 'from mlx_audio.stt import load; import sys; load(sys.argv[1], strict=True); print("MODEL_DOWNLOAD_OK")' : 'from parakeet_mlx import from_pretrained; import sys; from_pretrained(sys.argv[1]); print("MODEL_DOWNLOAD_OK")',
               resolvedModel
             ],
             { env, label: "model-download" }
@@ -1447,7 +1458,7 @@ function createPlugin({ managerFactory } = {}) {
   const feature = defineFeaturePlugin({
     contract,
     name: "Parakeet Local Dictation (Beta)",
-    description: "Unofficial community beta for local Parakeet dictation on macOS, Windows and Linux, with optional Nemotron Labs Unified ASR on Apple Silicon.",
+    description: "Unofficial community beta for local Parakeet dictation on macOS, Windows and Linux, with optional Nemotron Unified and 3.5 ASR models on Apple Silicon.",
     setup(api, events) {
       const pluginConfig = api.pluginConfig || {};
       const stateDir = resolveStateDir(pluginConfig);

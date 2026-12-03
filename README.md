@@ -35,9 +35,11 @@ If the Gateway reports `missing-openclaw-peer-link`, the plugin could not load a
 4. **Power-user local model paths.** Pick **Custom local path…** under Dictation Settings to point directly at a local Parakeet model directory on disk without re-downloading.
 5. **100% local privacy.** All speech stays on your device and never falls back silently to cloud STT. Switch between Parakeet and any other configured transcription provider directly from the plugin page.
 
-## Optional: Nemotron Labs Unified ASR on Apple Silicon
+## Optional: Nemotron ASR models on Apple Silicon
 
 Parakeet v3 remains the default. To try Nemotron on an Apple Silicon Mac (macOS 14+ for the MLX wheels), open **Parakeet Dictation → Dictation Settings**, select **Nemotron Labs Unified ASR 0.6B (8-bit · 25 languages)** and **Save changes**. Then click **Download & Activate**. This also works on an existing install: setup adds a separate `venv-nemotron` environment under the plugin’s state directory, leaving the original `venv` and cached Parakeet weights intact. To switch back, select Parakeet and save. Changing models stops the shared worker, so finish any active recording first.
+
+The same Apple Silicon selector also offers [Nemotron 3.5 ASR Streaming 0.6B (8-bit)](https://huggingface.co/mlx-community/nemotron-3.5-asr-streaming-0.6b-8bit), a separate NVIDIA checkpoint covering 40 language locales (756 MB of weights, [NVIDIA Open Model License](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/)). Both options use the same isolated runtime. Live dictation currently transcribes buffered segments; it does not expose the model’s native streaming latency.
 
 The [MLX community conversion](https://huggingface.co/mlx-community/nemotron-labs-unified-asr-0.6b-8bit) of [NVIDIA’s unified ASR model](https://huggingface.co/nvidia/nemotron-labs-unified-asr-0.6b) has **744 MB (decimal) of weights**, plus tokenizer/config files and the separate `mlx-audio` runtime (about 535 MiB installed in a clean Python 3.12 environment on macOS 27; dependencies and package caches vary). Linear and embedding weights are 8-bit; other weights are bfloat16. This model uses the [OpenMDW License Agreement 1.1](https://huggingface.co/mlx-community/nemotron-labs-unified-asr-0.6b-8bit/blob/main/LICENSE.md), **not** Parakeet’s CC-BY-4.0 license. The plugin downloads weights during setup rather than bundling them.
 

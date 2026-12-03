@@ -5,6 +5,7 @@ import { normalizeDictionaryEntries } from './postprocess.mjs';
 import nemotron from '../worker/nemotron.json' with { type: 'json' };
 
 export const NEMOTRON_MODEL = nemotron.id;
+export const isNemotronModel = id => id === nemotron.id || nemotron.alternatives.some(model => model.id === id);
 export const NEMOTRON_PACKAGE = nemotron.package;
 
 export const MLX_MODEL_CATALOG = [
@@ -31,6 +32,7 @@ export const MLX_MODEL_CATALOG = [
     languages: '25 European languages',
     recommended: false,
   },
+  ...nemotron.alternatives.map(model => ({ ...model, runtime: 'mlx-audio', recommended: false })),
 ];
 
 export const ONNX_MODEL_CATALOG = [

@@ -35,7 +35,7 @@ export function createPlugin({ managerFactory } = {}) {
   const feature = defineFeaturePlugin({
     contract,
     name: 'Parakeet Local Dictation (Beta)',
-    description: 'Unofficial community beta for local Parakeet dictation on macOS, Windows and Linux, with optional Nemotron Labs Unified ASR on Apple Silicon.',
+    description: 'Unofficial community beta for local Parakeet dictation on macOS, Windows and Linux, with optional Nemotron Unified and 3.5 ASR models on Apple Silicon.',
     setup(api, events) {
       const pluginConfig = api.pluginConfig || {};
       const stateDir = resolveStateDir(pluginConfig);

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
-  NEMOTRON_MODEL,
+  isNemotronModel,
   NEMOTRON_PACKAGE,
   getModelCatalog,
   isAppleSilicon,
@@ -366,7 +366,7 @@ export function createWorkerManager({ stateDir, pluginConfig = {}, onChange = ()
 
   // Keep the optional engine's package graph out of existing Parakeet installs.
   function runtimeFor(model = settings.model) {
-    const nemotron = model === NEMOTRON_MODEL;
+    const nemotron = isNemotronModel(model);
     const dir = path.join(stateDir, nemotron ? 'venv-nemotron' : 'venv');
     return {
       dir,
@@ -377,8 +377,8 @@ export function createWorkerManager({ stateDir, pluginConfig = {}, onChange = ()
   }
 
   function assertSupportedModel(model) {
-    if (model === NEMOTRON_MODEL && backendPlan.backend !== 'mlx') {
-      throw new Error('Nemotron Labs Unified ASR requires macOS on Apple Silicon.');
+    if (isNemotronModel(model) && backendPlan.backend !== 'mlx') {
+      throw new Error('Nemotron ASR requires macOS on Apple Silicon.');
     }
   }
 
@@ -398,7 +398,7 @@ export function createWorkerManager({ stateDir, pluginConfig = {}, onChange = ()
     const slug =
       backendPlan.backend === 'mlx' ? modelCacheSlug(modelId) : onnxHubRepoSlug(modelId);
     const hubModelDir = path.join(hfCacheDir, 'hub', slug);
-    if (modelId === NEMOTRON_MODEL) {
+    if (isNemotronModel(modelId)) {
       // Incomplete Hub blobs are large too. Check the files in the current snapshot.
       try {
         const revision = fs.readFileSync(path.join(hubModelDir, 'refs', 'main'), 'utf8').trim();
@@ -914,7 +914,7 @@ export function createWorkerManager({ stateDir, pluginConfig = {}, onChange = ()
               '--python',
               venvPython,
               '--upgrade',
-              targetModel === NEMOTRON_MODEL ? NEMOTRON_PACKAGE : 'parakeet-mlx',
+              isNemotronModel(targetModel) ? NEMOTRON_PACKAGE : 'parakeet-mlx',
               'aiohttp',
               'numpy',
               'imageio-ffmpeg',
@@ -1003,7 +1003,7 @@ export function createWorkerManager({ stateDir, pluginConfig = {}, onChange = ()
             venvPython,
             [
               '-c',
-              targetModel === NEMOTRON_MODEL
+              isNemotronModel(targetModel)
                 ? 'from mlx_audio.stt import load; import sys; load(sys.argv[1], strict=True); print("MODEL_DOWNLOAD_OK")'
                 : 'from parakeet_mlx import from_pretrained; import sys; from_pretrained(sys.argv[1]); print("MODEL_DOWNLOAD_OK")',
               resolvedModel,
