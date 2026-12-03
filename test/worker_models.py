@@ -137,9 +137,17 @@ class Adapters(unittest.IsolatedAsyncioTestCase):
             await event(ws, 'committed_transcript', '', 'commit')
             await ws.close(); await other.close()
         self.assertEqual([s.close_calls for s in sessions], [1, 1, 1])
+        # Exact original PCM, then at most 400 ms of synthetic silence at
+        # an abrupt Stop. A real pause already supplies its acoustic boundary.
+        other_audio = np.concatenate(sessions[1].audio)
+        np.testing.assert_array_equal(other_audio[:len(second)], second / 32768)
+        self.assertTrue(0 < len(other_audio) - len(second) <= 6400)
+        self.assertFalse(other_audio[len(second):].any())
         all_audio = np.concatenate([*sessions[0].audio, *sessions[2].audio])
-        np.testing.assert_array_equal(all_audio, np.concatenate([first, second, silence, first]) / 32768)
-        np.testing.assert_array_equal(np.concatenate(sessions[1].audio), second / 32768)
+        original = np.concatenate([first, second, silence, first])
+        np.testing.assert_array_equal(all_audio[:len(original)], original / 32768)
+        self.assertTrue(0 < len(all_audio) - len(original) <= 6400)
+        self.assertFalse(all_audio[len(original):].any())
         self.assertEqual(len(threads), 1)
         self.assertNotIn(threading.get_ident(), threads)
 
@@ -158,8 +166,10 @@ class Adapters(unittest.IsolatedAsyncioTestCase):
             done = False
             closes = 0
             samples = 0
-            def feed(self, values): self.samples += len(values)
-            def step(self, **kwargs): return [] if self.done else [' test' * 64]
+            def feed(self, values):
+                self.samples += len(values)
+                self.silent = not np.any(values)
+            def step(self, **kwargs): return [] if self.done or self.silent else [' test' * 64]
             def close(self): self.closes += 1; self.done = True
         session = Session()
         model = Mock()
@@ -176,7 +186,7 @@ class Adapters(unittest.IsolatedAsyncioTestCase):
         final, = live.process(np.empty(0, dtype=np.float32), True)
         words += final['text'].split()
         self.assertEqual(words, ['test'] * (64 * 40))
-        self.assertEqual(session.samples, 40 * 1280)
+        self.assertEqual(session.samples, 40 * 1280 + 6400)
         self.assertEqual(session.closes, 1)
         model.create_streaming_session.assert_called_once_with(transcription_delay_ms=80)
 

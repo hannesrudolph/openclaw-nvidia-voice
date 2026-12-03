@@ -33,6 +33,10 @@ class NemotronLive:
 
     def _finish(self, reason):
         if self.session is not None:
+            # An abrupt mic stop supplies no acoustic right boundary. Even after
+            # close() drains the encoder, a final syllable may remain unfinished.
+            if reason == 'commit' and self.speech and self.quiet < 6400:
+                self._feed(np.zeros(6400 - self.quiet, dtype=np.float32))
             self.session.close()
             while not self.session.done:
                 self.text += ''.join(self.session.step(max_decode_tokens=64))
