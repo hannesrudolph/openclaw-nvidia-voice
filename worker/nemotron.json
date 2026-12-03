@@ -1,5 +1,6 @@
 {
   "id": "mlx-community/nemotron-labs-unified-asr-0.6b-8bit",
+  "streamProtocol": 1,
   "package": "mlx-audio[stt]==0.6.9",
   "label": "Nemotron Labs Unified ASR 0.6B (8-bit · 25 languages)",
   "approxSizeGb": 0.744,

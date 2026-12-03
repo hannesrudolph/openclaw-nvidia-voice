@@ -19,10 +19,12 @@ import sys
 import tempfile
 import time
 import wave
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Optional
 
 import numpy as np
+from nemotron_live import BATCH, MAX_PENDING, NemotronLive
 from aiohttp import ClientConnectionResetError, WSMsgType, web
 
 
@@ -191,7 +193,11 @@ class WorkerState:
         self.loading = True
         self.load_error: Optional[str] = None
         self.inference_lock = asyncio.Lock()
+        # One model-owning thread for native MLX (including load and offline
+        # generate). Cancellation cannot release the GPU to a concurrent call.
+        self.model_executor = ThreadPoolExecutor(max_workers=1) if self.is_nemotron else None
         self.queued_jobs = 0
+        self.native_streams = 0
         self.active_jobs = 0
         self.completed_jobs = 0
 
@@ -302,6 +308,7 @@ async def handle_health(request: web.Request) -> web.Response:
             "error": state.load_error,
             "model": state.model_id,
             "backend": state.backend,
+            "nemotronStreamProtocol": NEMOTRON_CONFIG["streamProtocol"] if state.is_nemotron else None,
             "device": state.device_label,
             "uptimeSec": round(time.monotonic() - state.started_at, 1),
             "activeJobs": state.active_jobs,
@@ -342,7 +349,7 @@ async def handle_transcribe(request: web.Request) -> web.Response:
             state.queued_jobs = max(0, state.queued_jobs - 1)
             state.active_jobs += 1
             try:
-                text = await asyncio.to_thread(_run_batch_transcribe, state, body, suffix)
+                text = await asyncio.get_running_loop().run_in_executor(state.model_executor, _run_batch_transcribe, state, body, suffix)
                 state.completed_jobs += 1
                 elapsed_ms = int((time.monotonic() - t0) * 1000)
                 return web.json_response(
@@ -428,11 +435,102 @@ async def _safe_send_json(ws: web.WebSocketResponse, payload: dict) -> bool:
         return False
 
 
+def _native_packet(data):
+    payload = json.loads(data)
+    kind = payload.get("message_type") or payload.get("type")
+    if kind == "commit":
+        return np.empty(0, dtype=np.float32), True
+    if kind != "input_audio_chunk":
+        return None
+    encoding = str(payload.get("encoding") or "g711_ulaw").lower()
+    ulaw = encoding in ("g711_ulaw", "ulaw", "ulaw_8000", "mulaw")
+    rate = int(payload.get("sample_rate") or payload.get("sampleRate") or 8000)
+    if (not ulaw and encoding not in ("pcm16", "pcm_s16le")) or rate not in (8000, 16000):
+        raise ValueError("Expected 8/16 kHz mono G.711 u-law or PCM16 audio")
+    raw = base64.b64decode(payload.get("audio_base_64") or payload.get("audio") or "", validate=True)
+    if not ulaw and len(raw) % 2:
+        raise ValueError("Incomplete PCM16 sample")
+    decode = decode_ulaw_to_float32_16k if ulaw else decode_pcm16_to_float32_16k
+    return decode(raw, rate), bool(payload.get("commit"))
+
+
+async def _native_realtime(ws, state):
+    # The reader never runs inference. Bound both PCM and tiny control packets;
+    # a stalled decoder fails explicitly instead of dropping audio or growing.
+    queue = asyncio.Queue()
+    pending = 0
+    live = NemotronLive(state.model, 160 if state.model_id == NEMOTRON_MODEL else 80)
+
+    async def read_packets():
+        nonlocal pending
+        try:
+            async for msg in ws:
+                if msg.type != WSMsgType.TEXT:
+                    break
+                packet = await asyncio.to_thread(_native_packet, msg.data)
+                if packet is None:
+                    continue
+                samples, commit = packet
+                if not samples.size and not commit:
+                    continue
+                pending += samples.size
+                if pending > MAX_PENDING or queue.qsize() >= 1024:
+                    raise BufferError("Nemotron live audio backlog exceeded; stop and retry")
+                queue.put_nowait(packet)
+        finally:
+            queue.put_nowait(None)
+
+    reader = asyncio.create_task(read_packets())
+    try:
+        eof = False
+        while not eof:
+            packet = await queue.get()
+            parts = []
+            size = 0
+            commit = False
+            while packet is not None:
+                samples, commit = packet
+                parts.append(samples)
+                size += samples.size
+                pending -= samples.size
+                if commit or size >= BATCH or queue.empty():
+                    break
+                packet = queue.get_nowait()
+            eof = packet is None
+            if ws.closed:
+                return ws
+            if not parts:
+                break
+            audio = np.concatenate(parts) if len(parts) > 1 else parts[0]
+            for start in range(0, max(1, size), BATCH):
+                async with state.inference_lock:
+                    state.active_jobs += 1
+                    try:
+                        events = await asyncio.get_running_loop().run_in_executor(
+                            state.model_executor, live.process, audio[start:start + BATCH],
+                            commit and start + BATCH >= size)
+                    finally:
+                        state.active_jobs -= 1
+                for event in events:
+                    if event["message_type"] == "committed_transcript":
+                        state.completed_jobs += 1
+                    if not await _safe_send_json(ws, event):
+                        return ws
+        await reader
+    except Exception as exc:
+        await _safe_send_json(ws, {"message_type": "error", "error": str(exc)})
+    finally:
+        reader.cancel()
+        await asyncio.gather(reader, return_exceptions=True)
+        await ws.close()
+    return ws
+
+
 async def handle_realtime(request: web.Request) -> web.WebSocketResponse:
     state: WorkerState = request.app["state"]
     check_auth(request, state.token)
 
-    ws = web.WebSocketResponse(max_msg_size=16 * 1024 * 1024)
+    ws = web.WebSocketResponse(max_msg_size=512 * 1024 if state.is_nemotron else 16 * 1024 * 1024)
     await ws.prepare(request)
 
     if state.model is None:
@@ -446,7 +544,21 @@ async def handle_realtime(request: web.Request) -> web.WebSocketResponse:
         await ws.close()
         return ws
 
-    if not await _safe_send_json(ws, {"message_type": "session_started", "model": state.model_id}):
+    started = {"message_type": "session_started", "model": state.model_id}
+    if state.is_nemotron:
+        if state.native_streams >= state.max_queue_depth:
+            await _safe_send_json(ws, {"message_type": "error", "error": "Nemotron live session limit reached"})
+            await ws.close()
+            return ws
+        state.native_streams += 1
+        try:
+            if not await _safe_send_json(ws, started):
+                return ws
+            return await _native_realtime(ws, state)
+        finally:
+            state.native_streams -= 1
+
+    if not await _safe_send_json(ws, started):
         return ws
 
     # Shared buffer between the non-blocking WebSocket reader and background transcriber.
@@ -608,7 +720,7 @@ async def run_server() -> None:
 
     async def load_bg() -> None:
         try:
-            await asyncio.to_thread(state.load_model_sync)
+            await asyncio.get_running_loop().run_in_executor(state.model_executor, state.load_model_sync)
             print(json.dumps({"event": "ready", "model": model_id, "port": bound_port}), flush=True)
         except Exception as exc:
             print(json.dumps({"event": "load_error", "error": str(exc)}), flush=True)
@@ -625,6 +737,8 @@ async def run_server() -> None:
 
     await stop_event.wait()
     await runner.cleanup()
+    if state.model_executor:
+        state.model_executor.shutdown()
 
 
 if __name__ == "__main__":

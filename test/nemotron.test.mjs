@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { NEMOTRON_MODEL, NEMOTRON_PACKAGE, getModelCatalog, isAppleSilicon } from '../src/settings.mjs';
+import { NEMOTRON_MODEL, NEMOTRON_PACKAGE, NEMOTRON_STREAM_PROTOCOL, getModelCatalog, isAppleSilicon } from '../src/settings.mjs';
 import { createWorkerManager } from '../src/worker-manager.mjs';
 
 const parakeet = 'mlx-community/parakeet-tdt-0.6b-v3';
@@ -27,9 +27,10 @@ test('optional setup and cached switches preserve the existing Parakeet interpre
   // Simulate the two venv interpreters with a tiny authenticated health endpoint.
   const python = `#!${process.execPath}\n` + `
     if (process.argv[2] === '-c') process.exit(process.argv[3].includes('mlx_audio.stt') && process.argv[4] === ${JSON.stringify(NEMOTRON_MODEL)} ? 0 : 1);
+    const oldFile = ${JSON.stringify(path.join(dir, "old-protocol"))};
     require('node:http').createServer((req,res) => {
       res.statusCode = req.headers.authorization === 'Bearer ' + process.env.PARAKEET_WORKER_TOKEN ? 200 : 401;
-      res.end(JSON.stringify({ ready:true, model:process.env.PARAKEET_MODEL }));
+      res.end(JSON.stringify({ ready:true, model:process.env.PARAKEET_MODEL, nemotronStreamProtocol:require('node:fs').existsSync(oldFile) && require('node:fs').readFileSync(oldFile, 'utf8') === String(process.pid) ? undefined : ${NEMOTRON_STREAM_PROTOCOL} }));
     }).listen(0, '127.0.0.1', function () { console.log(JSON.stringify({event:'listening',port:this.address().port})); });`;
   put('venv/bin/python', python);
   put('bin/ffmpeg', '#!/bin/sh\nexit 0\n');
@@ -67,4 +68,33 @@ test('optional setup and cached switches preserve the existing Parakeet interpre
     assert.equal(manager.getRealtimeEndpoint().model, model);
   }
   assert.equal(fs.readFileSync(path.join(dir, 'venv/bin/python'), 'utf8'), python);
+  const fresh = createWorkerManager({ stateDir: dir });
+  t.after(() => fresh.stopWorker());
+  const reg = fs.readFileSync(path.join(dir, 'worker.json'), 'utf8');
+  put('old-protocol', String(JSON.parse(reg).pid));
+  assert.equal((await fresh.getStatus()).worker.ready, false);
+  assert.equal(fresh.getRealtimeEndpoint(), null);
+  await assert.rejects(fresh.startWorker({ waitForReady: false }), /Incompatible Nemotron worker/);
+  assert.equal(fs.readFileSync(path.join(dir, 'worker.json'), 'utf8'), reg);
+  await fresh.restartWorker();
+  assert.ok(fresh.getRealtimeEndpoint());
+  assert.notEqual(fs.readFileSync(path.join(dir, 'worker.json'), 'utf8'), reg);
+});
+
+
+test('Stop before handshake drains queued audio, then sends exactly one close', async () => {
+  const { drainOnReady, acknowledgesStop } = await import('../src/nemotron-session.mjs');
+  const calls = [];
+  const wrapped = drainOnReady({ sendAudio: () => calls.push('audio'), isConnected: () => false,
+    close: () => calls.push('commit') });
+  wrapped.provider.sendAudio(Buffer.from([1]));
+  wrapped.provider.close();
+  wrapped.provider.close();
+  wrapped.provider.sendAudio(Buffer.from([2]));
+  assert.deepEqual(calls, ['audio']);
+  wrapped.ready(); wrapped.ready(); wrapped.acknowledged();
+  assert.deepEqual(calls, ['audio', 'commit']);
+  for (const reason of ['pause', 'length', undefined]) assert.equal(acknowledgesStop(true, { reason }), false);
+  assert.equal(acknowledgesStop(true, { reason: 'commit' }), true);
+  assert.equal(acknowledgesStop(false, {}), true);
 });

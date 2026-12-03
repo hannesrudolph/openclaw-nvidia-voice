@@ -211,6 +211,7 @@ import path from "node:path";
 // worker/nemotron.json
 var nemotron_default = {
   id: "mlx-community/nemotron-labs-unified-asr-0.6b-8bit",
+  streamProtocol: 1,
   package: "mlx-audio[stt]==0.6.9",
   label: "Nemotron Labs Unified ASR 0.6B (8-bit \xB7 25 languages)",
   approxSizeGb: 0.744,
@@ -229,6 +230,7 @@ var nemotron_default = {
 // src/settings.mjs
 var NEMOTRON_MODEL = nemotron_default.id;
 var isNemotronModel = (id) => id === nemotron_default.id || nemotron_default.alternatives.some((model) => model.id === id);
+var NEMOTRON_STREAM_PROTOCOL = nemotron_default.streamProtocol;
 var NEMOTRON_PACKAGE = nemotron_default.package;
 var MLX_MODEL_CATALOG = [
   {
@@ -354,6 +356,51 @@ function saveSettings(stateDir, nextSettings, pluginConfig = {}, backend) {
   fs.renameSync(tmpPath, filePath);
   return sanitized;
 }
+
+// src/nemotron-session.mjs
+function drainOnReady(session, onError) {
+  let audio = false;
+  let stopped = false;
+  let waitingForReady = false;
+  let timer;
+  return {
+    provider: {
+      connect: () => session.connect(),
+      isConnected: () => session.isConnected(),
+      sendAudio(chunk) {
+        if (stopped) return;
+        if (chunk.length) audio = true;
+        session.sendAudio(chunk);
+      },
+      close() {
+        if (stopped) return;
+        stopped = true;
+        if (audio) {
+          timer = setTimeout(() => {
+            if (waitingForReady) {
+              waitingForReady = false;
+              session.close();
+            }
+            onError?.(new Error("Nemotron could not finalize dictation before the Gateway drain deadline."));
+          }, 4500);
+          timer.unref?.();
+        }
+        waitingForReady = audio && !session.isConnected();
+        if (!waitingForReady) session.close();
+      }
+    },
+    ready() {
+      if (waitingForReady) {
+        waitingForReady = false;
+        session.close();
+      }
+    },
+    acknowledged() {
+      clearTimeout(timer);
+    }
+  };
+}
+var acknowledgesStop = (native, event) => !native || event.reason === "commit";
 
 // src/worker-manager.mjs
 import crypto from "node:crypto";
@@ -788,6 +835,12 @@ function createWorkerManager({ stateDir, pluginConfig = {}, onChange = () => {
       return null;
     }
   }
+  function compatibleHealth(health, model) {
+    if (health && isNemotronModel(model) && (health.model !== model || health.nemotronStreamProtocol !== NEMOTRON_STREAM_PROTOCOL)) {
+      return { ...health, ready: false, loading: false, error: "Incompatible Nemotron worker. Finish any recording, then restart the worker in Parakeet Dictation." };
+    }
+    return health;
+  }
   async function attachSharedWorkerIfHealthy(expectedModel) {
     const reg = readWorkerRegistry();
     if (!reg) return null;
@@ -799,7 +852,7 @@ function createWorkerManager({ stateDir, pluginConfig = {}, onChange = () => {
     if (reg.model && resolveModelPath(reg.model) !== resolvedExpected) {
       return null;
     }
-    const health = await probeEndpointHealth(reg.port, reg.token);
+    const health = compatibleHealth(await probeEndpointHealth(reg.port, reg.token), resolvedExpected);
     if (!health) return null;
     workerPort = reg.port;
     workerToken = reg.token;
@@ -813,7 +866,7 @@ function createWorkerManager({ stateDir, pluginConfig = {}, onChange = () => {
   }
   async function fetchWorkerHealth() {
     if (workerPort && workerToken) {
-      const health = await probeEndpointHealth(workerPort, workerToken);
+      const health = compatibleHealth(await probeEndpointHealth(workerPort, workerToken), settings.model);
       if (health) {
         workerReady = Boolean(health.ready);
         workerLoading = Boolean(health.loading);
@@ -1015,6 +1068,7 @@ function createWorkerManager({ stateDir, pluginConfig = {}, onChange = () => {
     const resolvedModel = resolveModelPath(settings.model);
     const existingHealth = await attachSharedWorkerIfHealthy(resolvedModel);
     if (existingHealth) {
+      if (isNemotronModel(resolvedModel) && existingHealth.error) throw new Error(existingHealth.error);
       if (existingHealth.ready || !waitForReady) {
         return;
       }
@@ -1520,7 +1574,9 @@ function createPlugin({ managerFactory } = {}) {
         createSession: (req) => {
           const settings = manager.getSettings();
           let closing = false;
-          return createRealtimeTranscriptionWebSocketSession({
+          const native = isNemotronModel(settings.model);
+          let drain;
+          const session = createRealtimeTranscriptionWebSocketSession({
             providerId: "parakeet-local",
             callbacks: req,
             url: async () => {
@@ -1560,11 +1616,13 @@ function createPlugin({ managerFactory } = {}) {
               if (event.message_type === "session_started") {
                 closing = false;
                 transport.markReady();
+                drain?.ready();
                 return;
               }
               if (event.message_type === "error" || typeof event.error === "string") {
                 const err = new Error(event.error || "Parakeet local realtime error");
-                if (!transport.isReady()) {
+                drain?.acknowledged();
+                if (!transport.isReady() && !(native && closing)) {
                   transport.failConnect(err);
                 } else {
                   req.onError?.(err);
@@ -1572,7 +1630,7 @@ function createPlugin({ managerFactory } = {}) {
                 return;
               }
               if (event.message_type === "partial_transcript" && event.text) {
-                const partialText = applySettingsPostProcess(event.text, manager.getSettings());
+                const partialText = native ? postProcessTranscript(event.text) : applySettingsPostProcess(event.text, manager.getSettings());
                 if (partialText) req.onPartial?.(partialText);
                 return;
               }
@@ -1581,12 +1639,16 @@ function createPlugin({ managerFactory } = {}) {
                 if (finalText) {
                   req.onTranscript?.(finalText);
                 }
-                if (closing) {
+                if (closing && acknowledgesStop(native, event)) {
+                  drain?.acknowledged();
                   transport.closeNow();
                 }
               }
             }
           });
+          if (!native) return session;
+          drain = drainOnReady(session, req.onError);
+          return drain.provider;
         }
       }));
       const pendingUploads = /* @__PURE__ */ new Map();
