@@ -1,6 +1,6 @@
 # Parakeet Local Dictation for OpenClaw (`@hannesrudolph/openclaw-parakeet`) — Unofficial Beta
 
-> **Unofficial Community Beta (`v0.5.0-beta.3`)**
+> **Unofficial Community Beta (`v0.5.0-beta.4`)**
 > This is an independent community-maintained beta plugin for running open-weight **Parakeet** speech-to-text models (released under [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/legalcode.en) by NVIDIA) locally in OpenClaw. It is **not** an official NVIDIA product and is not affiliated with, endorsed by, or sponsored by NVIDIA Corporation.
 
 Plug-and-play local **Parakeet** speech-to-text dictation for OpenClaw on **macOS, Windows, and Linux** (Apple Silicon MLX, CUDA GPUs, and CPU) — with zero cloud audio.
@@ -35,6 +35,14 @@ If the Gateway reports `missing-openclaw-peer-link`, the plugin could not load a
 4. **Power-user local model paths.** Pick **Custom local path…** under Dictation Settings to point directly at a local Parakeet model directory on disk without re-downloading.
 5. **100% local privacy.** All speech stays on your device and never falls back silently to cloud STT. Switch between Parakeet and any other configured transcription provider directly from the plugin page.
 
+## Optional: Nemotron Labs Unified ASR on Apple Silicon
+
+Parakeet v3 remains the default. To try Nemotron on an Apple Silicon Mac (macOS 14+ for the MLX wheels), open **Parakeet Dictation → Dictation Settings**, select **Nemotron Labs Unified ASR 0.6B (8-bit · 25 languages)** and **Save changes**. Then click **Download & Activate**. This also works on an existing install: setup adds a separate `venv-nemotron` environment under the plugin’s state directory, leaving the original `venv` and cached Parakeet weights intact. To switch back, select Parakeet and save. Changing models stops the shared worker, so finish any active recording first.
+
+The [MLX community conversion](https://huggingface.co/mlx-community/nemotron-labs-unified-asr-0.6b-8bit) of [NVIDIA’s unified ASR model](https://huggingface.co/nvidia/nemotron-labs-unified-asr-0.6b) has **744 MB (decimal) of weights**, plus tokenizer/config files and the separate `mlx-audio` runtime (about 535 MiB installed in a clean Python 3.12 environment on macOS 27; dependencies and package caches vary). Linear and embedding weights are 8-bit; other weights are bfloat16. This model uses the [OpenMDW License Agreement 1.1](https://huggingface.co/mlx-community/nemotron-labs-unified-asr-0.6b-8bit/blob/main/LICENSE.md), **not** Parakeet’s CC-BY-4.0 license. The plugin downloads weights during setup rather than bundling them.
+
+Nemotron handles batch audio and the existing dictation WebSocket: audio is normalized to mono 16 kHz, and the plugin decodes buffered segments for partials, pause commits, and the final commit. It does **not** use the model’s native streaming session or promise its advertised streaming latency. Language detection is automatic. Choose the catalog entry for Nemotron; custom local paths remain for Parakeet. Windows, Linux and Intel Macs retain the existing ONNX Parakeet options.
+
 ## About the Open-Weight Parakeet Models
 
 This plugin runs community-exported weights of the open **FastConformer-TDT** automatic speech recognition models originally published by NVIDIA under CC-BY-4.0:
@@ -59,6 +67,14 @@ Depending on your hardware, the plugin automatically selects the matching pre-ex
 - 8 GB+ RAM / 5 GB+ free disk on Apple Silicon MLX, or 4 GB+ RAM / 2 GB+ free disk on ONNX (CUDA or CPU)
 - OpenClaw `>= 2026.11.0`
 
+## Developer checks
+
+Run `npm test` for catalog, routing and manager tests (the MLX switch fixture runs on Apple Silicon). For the worker’s offline batch/WebSocket regression tests, use a **separate test environment**; no model weights or Gateway are needed:
+
+```sh
+uv run --isolated --python 3.12 --with numpy --with aiohttp --with imageio-ffmpeg python -B test/worker_models.py
+```
+
 ## Beta Notes & Feedback
 
 This plugin is in **public beta (`0.5.x`)**. Please report issues or hardware/platform feedback on [GitHub Issues](https://github.com/hannesrudolph/openclaw-parakeet/issues).
@@ -67,4 +83,5 @@ This plugin is in **public beta (`0.5.x`)**. Please report issues or hardware/pl
 
 - Plugin code: MIT
 - Parakeet TDT 0.6B v2 & v3 model weights: [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/legalcode.en) (originally released by NVIDIA)
+- Nemotron Labs Unified ASR 0.6B model weights: [OpenMDW 1.1](https://huggingface.co/mlx-community/nemotron-labs-unified-asr-0.6b-8bit/blob/main/LICENSE.md) (NVIDIA; MLX conversion by the community)
 - All third-party product names and trademarks belong to their respective owners.

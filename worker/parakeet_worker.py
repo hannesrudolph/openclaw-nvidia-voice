@@ -26,6 +26,9 @@ import numpy as np
 from aiohttp import ClientConnectionResetError, WSMsgType, web
 
 
+NEMOTRON_MODEL = json.loads(Path(__file__).with_name("nemotron.json").read_text())["id"]
+
+
 # Standard ITU-T G.711 u-law decoding table (256 entries -> int16).
 def _build_ulaw_table() -> np.ndarray:
     table = np.zeros(256, dtype=np.int16)
@@ -176,6 +179,7 @@ def _infer_onnx_model_name(local_path: str) -> str:
 class WorkerState:
     def __init__(self, model_id: str, token: str, max_queue_depth: int, backend: str = "mlx"):
         self.model_id = model_id
+        self.is_nemotron = model_id == NEMOTRON_MODEL
         self.token = token
         self.backend = backend
         self.device_label = "mlx-apple-silicon" if backend == "mlx" else backend
@@ -193,7 +197,14 @@ class WorkerState:
         self.loading = True
         self.load_error = None
         try:
-            if self.backend == "mlx":
+            if self.is_nemotron:
+                if self.backend != "mlx":
+                    raise RuntimeError("Nemotron requires the Apple Silicon MLX backend")
+                from mlx_audio.stt import load
+
+                self.model = load(self.model_id, strict=True)
+                self.device_label = "mlx-audio-apple-silicon"
+            elif self.backend == "mlx":
                 from parakeet_mlx import from_pretrained
 
                 self.model = from_pretrained(self.model_id)
@@ -233,6 +244,13 @@ class WorkerState:
     def transcribe_file_sync(self, audio_path: Path) -> str:
         if self.model is None:
             raise RuntimeError(self.load_error or "Parakeet model is not loaded yet")
+        if self.is_nemotron:
+            # Both call sites supply normalized mono 16 kHz, PCM16 WAV. The
+            # model card specifies a minimum 80 ms; a tiny final tail is empty.
+            with wave.open(str(audio_path), "rb") as wav:
+                if wav.getnframes() < 1280:
+                    return ""
+            return self.model.generate(str(audio_path)).text.strip()
         if self.backend == "mlx":
             result = self.model.transcribe(str(audio_path))
             text = getattr(result, "text", None)

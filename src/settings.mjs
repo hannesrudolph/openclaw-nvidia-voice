@@ -2,6 +2,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { normalizeDictionaryEntries } from './postprocess.mjs';
+import nemotron from '../worker/nemotron.json' with { type: 'json' };
+
+export const NEMOTRON_MODEL = nemotron.id;
+export const NEMOTRON_PACKAGE = nemotron.package;
 
 export const MLX_MODEL_CATALOG = [
   {
@@ -16,6 +20,15 @@ export const MLX_MODEL_CATALOG = [
     label: 'Parakeet TDT 0.6B v2 (English-only)',
     approxSizeGb: 2.47,
     languages: 'English',
+    recommended: false,
+  },
+  {
+    id: nemotron.id,
+    label: nemotron.label,
+    approxSizeGb: nemotron.approxSizeGb,
+    license: nemotron.license,
+    runtime: 'mlx-audio',
+    languages: '25 European languages',
     recommended: false,
   },
 ];

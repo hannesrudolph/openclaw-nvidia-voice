@@ -6,6 +6,8 @@ import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
+  NEMOTRON_MODEL,
+  NEMOTRON_PACKAGE,
   getModelCatalog,
   isAppleSilicon,
   isLocalModelPath,
@@ -269,10 +271,6 @@ function onnxHubRepoSlug(modelId) {
 export function createWorkerManager({ stateDir, pluginConfig = {}, onChange = () => {} }) {
   const isWin = process.platform === 'win32';
   const binDir = path.join(stateDir, 'bin');
-  const venvDir = path.join(stateDir, 'venv');
-  const venvPython = isWin
-    ? path.join(venvDir, 'Scripts', 'python.exe')
-    : path.join(venvDir, 'bin', 'python');
   const hfCacheDir = path.join(stateDir, 'hf-cache');
   const workerRegistryPath = path.join(stateDir, 'worker.json');
   const logFile = path.join(stateDir, 'setup.log');
@@ -366,8 +364,30 @@ export function createWorkerManager({ stateDir, pluginConfig = {}, onChange = ()
     }
   }
 
-  function isVenvInstalled() {
-    return fs.existsSync(venvPython);
+  // Keep the optional engine's package graph out of existing Parakeet installs.
+  function runtimeFor(model = settings.model) {
+    const nemotron = model === NEMOTRON_MODEL;
+    const dir = path.join(stateDir, nemotron ? 'venv-nemotron' : 'venv');
+    return {
+      dir,
+      python: isWin ? path.join(dir, 'Scripts', 'python.exe') : path.join(dir, 'bin', 'python'),
+      // A cached checkpoint and an empty/partially installed venv aren't ready.
+      marker: nemotron ? path.join(dir, 'openclaw-runtime.txt') : null,
+    };
+  }
+
+  function assertSupportedModel(model) {
+    if (model === NEMOTRON_MODEL && backendPlan.backend !== 'mlx') {
+      throw new Error('Nemotron Labs Unified ASR requires macOS on Apple Silicon.');
+    }
+  }
+
+  function isVenvInstalled(model = settings.model) {
+    const runtime = runtimeFor(model);
+    if (!fs.existsSync(runtime.python)) return false;
+    if (!runtime.marker) return true;
+    try { return fs.readFileSync(runtime.marker, 'utf8').trim() === NEMOTRON_PACKAGE; }
+    catch { return false; }
   }
 
   function isModelCached(modelId = settings.model) {
@@ -378,6 +398,17 @@ export function createWorkerManager({ stateDir, pluginConfig = {}, onChange = ()
     const slug =
       backendPlan.backend === 'mlx' ? modelCacheSlug(modelId) : onnxHubRepoSlug(modelId);
     const hubModelDir = path.join(hfCacheDir, 'hub', slug);
+    if (modelId === NEMOTRON_MODEL) {
+      // Incomplete Hub blobs are large too. Check the files in the current snapshot.
+      try {
+        const revision = fs.readFileSync(path.join(hubModelDir, 'refs', 'main'), 'utf8').trim();
+        if (!/^[0-9a-f]{40}$/.test(revision)) return false;
+        const snapshot = path.join(hubModelDir, 'snapshots', revision);
+        return ['config.json', 'model.safetensors', 'tokenizer.model', 'vocab.txt'].every(
+          (name) => fs.statSync(path.join(snapshot, name)).isFile(),
+        );
+      } catch { return false; }
+    }
     if (fs.existsSync(hubModelDir) && dirSizeBytes(hubModelDir) > 10_000_000) {
       return true;
     }
@@ -613,14 +644,24 @@ export function createWorkerManager({ stateDir, pluginConfig = {}, onChange = ()
 
   async function stopWorker({ forceShared = false } = {}) {
     if (!child) {
-      if (forceShared && workerPid && isPidAlive(workerPid)) {
+      // A settings action may be the first call from a newly attached Gateway.
+      if (forceShared && !workerPid) await attachSharedWorkerIfHealthy(settings.model);
+      const reg = forceShared ? readWorkerRegistry() : null;
+      if (reg && reg.pid === workerPid && reg.token === workerToken &&
+          isPidAlive(workerPid) && await probeEndpointHealth(reg.port, reg.token)) {
         appendLog(`Stopping shared Parakeet worker (PID ${workerPid})…`);
         try {
           process.kill(workerPid, 'SIGTERM');
-        } catch {
-          // ignore
+        } catch (err) {
+          if (err.code !== 'ESRCH') throw err;
         }
-        clearWorkerRegistryIfOwned(workerPid);
+        // A replacement may use the same configured port. Don't race its bind.
+        const deadline = Date.now() + 5_000;
+        while (isPidAlive(reg.pid) && Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+        if (isPidAlive(reg.pid)) throw new Error('Shared dictation worker is still stopping. Try again.');
+        clearWorkerRegistryIfOwned(reg.pid);
       }
       workerPort = null;
       workerToken = null;
@@ -673,6 +714,7 @@ export function createWorkerManager({ stateDir, pluginConfig = {}, onChange = ()
 
   async function startWorker({ waitForReady = true } = {}) {
     settings = loadSettings(stateDir, pluginConfig, backendPlan.backend);
+    assertSupportedModel(settings.model);
     if (!isVenvInstalled()) {
       throw new Error('Local dictation runtime is not installed yet. Click Download & Activate first.');
     }
@@ -708,7 +750,7 @@ export function createWorkerManager({ stateDir, pluginConfig = {}, onChange = ()
       });
 
       appendLog(`Starting Parakeet worker (${backendPlan.backend}) for ${resolvedModel}…`);
-      const proc = spawn(venvPython, [WORKER_SCRIPT], {
+      const proc = spawn(runtimeFor().python, [WORKER_SCRIPT], {
         env,
         stdio: ['ignore', 'pipe', 'pipe'],
       });
@@ -815,22 +857,7 @@ export function createWorkerManager({ stateDir, pluginConfig = {}, onChange = ()
   async function runSetup({ model, forceReinstall = false } = {}) {
     if (setupInFlight) return setupInFlight;
 
-    setupInFlight = (async () => {
-      const host = getHostInfo();
-      if (!host.supported) {
-        throw new Error(`Unsupported platform/architecture: ${host.platform}/${host.arch}.`);
-      }
-
-      if (model && model !== settings.model) {
-        settings = saveSettings(stateDir, { ...settings, model }, pluginConfig, backendPlan.backend);
-      }
-      const targetModel = settings.model;
-      const resolvedModel = resolveModelPath(targetModel);
-      const localPath = isLocalModelPath(targetModel);
-      if (localPath && !fs.existsSync(resolvedModel)) {
-        throw new Error(`Local model path does not exist: ${resolvedModel}`);
-      }
-
+    setupInFlight = Promise.resolve().then(async () => {
       setupState = {
         running: true,
         phase: 'venv',
@@ -841,11 +868,20 @@ export function createWorkerManager({ stateDir, pluginConfig = {}, onChange = ()
       };
       notify('setup_started');
 
-      const env = buildEnv(stateDir);
-      fs.mkdirSync(stateDir, { recursive: true });
-      fs.mkdirSync(hfCacheDir, { recursive: true });
-
       try {
+        const host = getHostInfo();
+        if (!host.supported) throw new Error(`Unsupported platform/architecture: ${host.platform}/${host.arch}.`);
+        const env = buildEnv(stateDir);
+        fs.mkdirSync(hfCacheDir, { recursive: true });
+        settings = getSettings();
+        const targetModel = model || settings.model;
+        assertSupportedModel(targetModel);
+        const resolvedModel = resolveModelPath(targetModel);
+        const localPath = isLocalModelPath(targetModel);
+        if (localPath && !fs.existsSync(resolvedModel)) {
+          throw new Error(`Local model path does not exist: ${resolvedModel}`);
+        }
+        const { dir: venvDir, python: venvPython, marker } = runtimeFor(targetModel);
         const uvBin = await ensureUvBinary(env);
 
         if (forceReinstall && fs.existsSync(venvDir)) {
@@ -853,7 +889,7 @@ export function createWorkerManager({ stateDir, pluginConfig = {}, onChange = ()
           fs.rmSync(venvDir, { recursive: true, force: true });
         }
 
-        if (!isVenvInstalled()) {
+        if (!fs.existsSync(venvPython)) {
           await runCommand(uvBin, ['venv', '--python', '3.12', venvDir], {
             env,
             label: 'uv-venv',
@@ -878,7 +914,7 @@ export function createWorkerManager({ stateDir, pluginConfig = {}, onChange = ()
               '--python',
               venvPython,
               '--upgrade',
-              'parakeet-mlx',
+              targetModel === NEMOTRON_MODEL ? NEMOTRON_PACKAGE : 'parakeet-mlx',
               'aiohttp',
               'numpy',
               'imageio-ffmpeg',
@@ -967,7 +1003,10 @@ export function createWorkerManager({ stateDir, pluginConfig = {}, onChange = ()
             venvPython,
             [
               '-c',
-              `from parakeet_mlx import from_pretrained; from_pretrained(${JSON.stringify(resolvedModel)}); print("MODEL_DOWNLOAD_OK")`,
+              targetModel === NEMOTRON_MODEL
+                ? 'from mlx_audio.stt import load; import sys; load(sys.argv[1], strict=True); print("MODEL_DOWNLOAD_OK")'
+                : 'from parakeet_mlx import from_pretrained; import sys; from_pretrained(sys.argv[1]); print("MODEL_DOWNLOAD_OK")',
+              resolvedModel,
             ],
             { env, label: 'model-download' },
           );
@@ -988,7 +1027,10 @@ export function createWorkerManager({ stateDir, pluginConfig = {}, onChange = ()
         };
         notify('setup_progress');
 
-        await restartWorker({ forceShared: true });
+        if (marker) fs.writeFileSync(marker, NEMOTRON_PACKAGE + '\n', { mode: 0o600 });
+        await stopWorker({ forceShared: true });
+        settings = saveSettings(stateDir, { ...getSettings(), model: targetModel }, pluginConfig, backendPlan.backend);
+        await startWorker({ waitForReady: true });
 
         setupState = {
           ...setupState,
@@ -1012,10 +1054,8 @@ export function createWorkerManager({ stateDir, pluginConfig = {}, onChange = ()
         };
         notify('setup_error');
         throw err;
-      } finally {
-        setupInFlight = null;
       }
-    })();
+    }).finally(() => { setupInFlight = null; });
 
     return setupInFlight;
   }
@@ -1033,15 +1073,14 @@ export function createWorkerManager({ stateDir, pluginConfig = {}, onChange = ()
   }
 
   async function updateSettings(patch) {
-    const prevModel = settings.model;
+    if (patch.model) assertSupportedModel(patch.model.trim());
+    if (setupState.running && patch.model && patch.model !== settings.model) throw new Error('Setup is already running.');
+    const prevModel = getSettings().model;
+    if (patch.model && patch.model !== prevModel) await stopWorker({ forceShared: true });
     settings = saveSettings(stateDir, { ...settings, ...patch }, pluginConfig, backendPlan.backend);
     notify('settings_saved');
     if (patch.model && patch.model !== prevModel) {
-      if (isModelCached(settings.model)) {
-        await restartWorker({ forceShared: true });
-      } else {
-        await stopWorker({ forceShared: true });
-      }
+      if (isVenvInstalled() && isModelCached(settings.model)) await startWorker({ waitForReady: true });
     }
     return settings;
   }

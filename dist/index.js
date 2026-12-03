@@ -207,6 +207,19 @@ function postProcessTranscript(rawText, options = {}) {
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+
+// worker/nemotron.json
+var nemotron_default = {
+  id: "mlx-community/nemotron-labs-unified-asr-0.6b-8bit",
+  package: "mlx-audio[stt]==0.6.9",
+  label: "Nemotron Labs Unified ASR 0.6B (8-bit \xB7 25 languages)",
+  approxSizeGb: 0.744,
+  license: "OpenMDW 1.1"
+};
+
+// src/settings.mjs
+var NEMOTRON_MODEL = nemotron_default.id;
+var NEMOTRON_PACKAGE = nemotron_default.package;
 var MLX_MODEL_CATALOG = [
   {
     id: "mlx-community/parakeet-tdt-0.6b-v3",
@@ -220,6 +233,15 @@ var MLX_MODEL_CATALOG = [
     label: "Parakeet TDT 0.6B v2 (English-only)",
     approxSizeGb: 2.47,
     languages: "English",
+    recommended: false
+  },
+  {
+    id: nemotron_default.id,
+    label: nemotron_default.label,
+    approxSizeGb: nemotron_default.approxSizeGb,
+    license: nemotron_default.license,
+    runtime: "mlx-audio",
+    languages: "25 European languages",
     recommended: false
   }
 ];
@@ -571,8 +593,6 @@ function createWorkerManager({ stateDir, pluginConfig = {}, onChange = () => {
 } }) {
   const isWin = process.platform === "win32";
   const binDir = path2.join(stateDir, "bin");
-  const venvDir = path2.join(stateDir, "venv");
-  const venvPython = isWin ? path2.join(venvDir, "Scripts", "python.exe") : path2.join(venvDir, "bin", "python");
   const hfCacheDir = path2.join(stateDir, "hf-cache");
   const workerRegistryPath = path2.join(stateDir, "worker.json");
   const logFile = path2.join(stateDir, "setup.log");
@@ -648,8 +668,30 @@ function createWorkerManager({ stateDir, pluginConfig = {}, onChange = () => {
     } catch {
     }
   }
-  function isVenvInstalled() {
-    return fs2.existsSync(venvPython);
+  function runtimeFor(model = settings.model) {
+    const nemotron = model === NEMOTRON_MODEL;
+    const dir = path2.join(stateDir, nemotron ? "venv-nemotron" : "venv");
+    return {
+      dir,
+      python: isWin ? path2.join(dir, "Scripts", "python.exe") : path2.join(dir, "bin", "python"),
+      // A cached checkpoint and an empty/partially installed venv aren't ready.
+      marker: nemotron ? path2.join(dir, "openclaw-runtime.txt") : null
+    };
+  }
+  function assertSupportedModel(model) {
+    if (model === NEMOTRON_MODEL && backendPlan.backend !== "mlx") {
+      throw new Error("Nemotron Labs Unified ASR requires macOS on Apple Silicon.");
+    }
+  }
+  function isVenvInstalled(model = settings.model) {
+    const runtime = runtimeFor(model);
+    if (!fs2.existsSync(runtime.python)) return false;
+    if (!runtime.marker) return true;
+    try {
+      return fs2.readFileSync(runtime.marker, "utf8").trim() === NEMOTRON_PACKAGE;
+    } catch {
+      return false;
+    }
   }
   function isModelCached(modelId = settings.model) {
     if (isLocalModelPath(modelId)) {
@@ -658,6 +700,18 @@ function createWorkerManager({ stateDir, pluginConfig = {}, onChange = () => {
     }
     const slug = backendPlan.backend === "mlx" ? modelCacheSlug(modelId) : onnxHubRepoSlug(modelId);
     const hubModelDir = path2.join(hfCacheDir, "hub", slug);
+    if (modelId === NEMOTRON_MODEL) {
+      try {
+        const revision = fs2.readFileSync(path2.join(hubModelDir, "refs", "main"), "utf8").trim();
+        if (!/^[0-9a-f]{40}$/.test(revision)) return false;
+        const snapshot = path2.join(hubModelDir, "snapshots", revision);
+        return ["config.json", "model.safetensors", "tokenizer.model", "vocab.txt"].every(
+          (name) => fs2.statSync(path2.join(snapshot, name)).isFile()
+        );
+      } catch {
+        return false;
+      }
+    }
     if (fs2.existsSync(hubModelDir) && dirSizeBytes(hubModelDir) > 1e7) {
       return true;
     }
@@ -878,13 +932,21 @@ function createWorkerManager({ stateDir, pluginConfig = {}, onChange = () => {
   }
   async function stopWorker({ forceShared = false } = {}) {
     if (!child) {
-      if (forceShared && workerPid && isPidAlive(workerPid)) {
+      if (forceShared && !workerPid) await attachSharedWorkerIfHealthy(settings.model);
+      const reg = forceShared ? readWorkerRegistry() : null;
+      if (reg && reg.pid === workerPid && reg.token === workerToken && isPidAlive(workerPid) && await probeEndpointHealth(reg.port, reg.token)) {
         appendLog(`Stopping shared Parakeet worker (PID ${workerPid})\u2026`);
         try {
           process.kill(workerPid, "SIGTERM");
-        } catch {
+        } catch (err) {
+          if (err.code !== "ESRCH") throw err;
         }
-        clearWorkerRegistryIfOwned(workerPid);
+        const deadline = Date.now() + 5e3;
+        while (isPidAlive(reg.pid) && Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+        if (isPidAlive(reg.pid)) throw new Error("Shared dictation worker is still stopping. Try again.");
+        clearWorkerRegistryIfOwned(reg.pid);
       }
       workerPort = null;
       workerToken = null;
@@ -935,6 +997,7 @@ function createWorkerManager({ stateDir, pluginConfig = {}, onChange = () => {
   }
   async function startWorker({ waitForReady = true } = {}) {
     settings = loadSettings(stateDir, pluginConfig, backendPlan.backend);
+    assertSupportedModel(settings.model);
     if (!isVenvInstalled()) {
       throw new Error("Local dictation runtime is not installed yet. Click Download & Activate first.");
     }
@@ -966,7 +1029,7 @@ function createWorkerManager({ stateDir, pluginConfig = {}, onChange = () => {
         PARAKEET_MAX_QUEUE: String(maxQueue)
       });
       appendLog(`Starting Parakeet worker (${backendPlan.backend}) for ${resolvedModel}\u2026`);
-      const proc = spawn(venvPython, [WORKER_SCRIPT], {
+      const proc = spawn(runtimeFor().python, [WORKER_SCRIPT], {
         env,
         stdio: ["ignore", "pipe", "pipe"]
       });
@@ -1066,20 +1129,7 @@ function createWorkerManager({ stateDir, pluginConfig = {}, onChange = () => {
   }
   async function runSetup({ model, forceReinstall = false } = {}) {
     if (setupInFlight) return setupInFlight;
-    setupInFlight = (async () => {
-      const host = getHostInfo();
-      if (!host.supported) {
-        throw new Error(`Unsupported platform/architecture: ${host.platform}/${host.arch}.`);
-      }
-      if (model && model !== settings.model) {
-        settings = saveSettings(stateDir, { ...settings, model }, pluginConfig, backendPlan.backend);
-      }
-      const targetModel = settings.model;
-      const resolvedModel = resolveModelPath(targetModel);
-      const localPath = isLocalModelPath(targetModel);
-      if (localPath && !fs2.existsSync(resolvedModel)) {
-        throw new Error(`Local model path does not exist: ${resolvedModel}`);
-      }
+    setupInFlight = Promise.resolve().then(async () => {
       setupState = {
         running: true,
         phase: "venv",
@@ -1089,16 +1139,26 @@ function createWorkerManager({ stateDir, pluginConfig = {}, onChange = () => {
         finishedAt: null
       };
       notify("setup_started");
-      const env = buildEnv(stateDir);
-      fs2.mkdirSync(stateDir, { recursive: true });
-      fs2.mkdirSync(hfCacheDir, { recursive: true });
       try {
+        const host = getHostInfo();
+        if (!host.supported) throw new Error(`Unsupported platform/architecture: ${host.platform}/${host.arch}.`);
+        const env = buildEnv(stateDir);
+        fs2.mkdirSync(hfCacheDir, { recursive: true });
+        settings = getSettings();
+        const targetModel = model || settings.model;
+        assertSupportedModel(targetModel);
+        const resolvedModel = resolveModelPath(targetModel);
+        const localPath = isLocalModelPath(targetModel);
+        if (localPath && !fs2.existsSync(resolvedModel)) {
+          throw new Error(`Local model path does not exist: ${resolvedModel}`);
+        }
+        const { dir: venvDir, python: venvPython, marker } = runtimeFor(targetModel);
         const uvBin = await ensureUvBinary(env);
         if (forceReinstall && fs2.existsSync(venvDir)) {
           await stopWorker({ forceShared: true });
           fs2.rmSync(venvDir, { recursive: true, force: true });
         }
-        if (!isVenvInstalled()) {
+        if (!fs2.existsSync(venvPython)) {
           await runCommand(uvBin, ["venv", "--python", "3.12", venvDir], {
             env,
             label: "uv-venv"
@@ -1121,7 +1181,7 @@ function createWorkerManager({ stateDir, pluginConfig = {}, onChange = () => {
               "--python",
               venvPython,
               "--upgrade",
-              "parakeet-mlx",
+              targetModel === NEMOTRON_MODEL ? NEMOTRON_PACKAGE : "parakeet-mlx",
               "aiohttp",
               "numpy",
               "imageio-ffmpeg"
@@ -1205,7 +1265,8 @@ function createWorkerManager({ stateDir, pluginConfig = {}, onChange = () => {
             venvPython,
             [
               "-c",
-              `from parakeet_mlx import from_pretrained; from_pretrained(${JSON.stringify(resolvedModel)}); print("MODEL_DOWNLOAD_OK")`
+              targetModel === NEMOTRON_MODEL ? 'from mlx_audio.stt import load; import sys; load(sys.argv[1], strict=True); print("MODEL_DOWNLOAD_OK")' : 'from parakeet_mlx import from_pretrained; import sys; from_pretrained(sys.argv[1]); print("MODEL_DOWNLOAD_OK")',
+              resolvedModel
             ],
             { env, label: "model-download" }
           );
@@ -1222,7 +1283,10 @@ function createWorkerManager({ stateDir, pluginConfig = {}, onChange = () => {
           message: "Starting resident Parakeet worker\u2026"
         };
         notify("setup_progress");
-        await restartWorker({ forceShared: true });
+        if (marker) fs2.writeFileSync(marker, NEMOTRON_PACKAGE + "\n", { mode: 384 });
+        await stopWorker({ forceShared: true });
+        settings = saveSettings(stateDir, { ...getSettings(), model: targetModel }, pluginConfig, backendPlan.backend);
+        await startWorker({ waitForReady: true });
         setupState = {
           ...setupState,
           running: false,
@@ -1245,10 +1309,10 @@ function createWorkerManager({ stateDir, pluginConfig = {}, onChange = () => {
         };
         notify("setup_error");
         throw err;
-      } finally {
-        setupInFlight = null;
       }
-    })();
+    }).finally(() => {
+      setupInFlight = null;
+    });
     return setupInFlight;
   }
   async function deleteCache() {
@@ -1263,15 +1327,14 @@ function createWorkerManager({ stateDir, pluginConfig = {}, onChange = () => {
     return { freedBytes: before };
   }
   async function updateSettings(patch) {
-    const prevModel = settings.model;
+    if (patch.model) assertSupportedModel(patch.model.trim());
+    if (setupState.running && patch.model && patch.model !== settings.model) throw new Error("Setup is already running.");
+    const prevModel = getSettings().model;
+    if (patch.model && patch.model !== prevModel) await stopWorker({ forceShared: true });
     settings = saveSettings(stateDir, { ...settings, ...patch }, pluginConfig, backendPlan.backend);
     notify("settings_saved");
     if (patch.model && patch.model !== prevModel) {
-      if (isModelCached(settings.model)) {
-        await restartWorker({ forceShared: true });
-      } else {
-        await stopWorker({ forceShared: true });
-      }
+      if (isVenvInstalled() && isModelCached(settings.model)) await startWorker({ waitForReady: true });
     }
     return settings;
   }
@@ -1384,7 +1447,7 @@ function createPlugin({ managerFactory } = {}) {
   const feature = defineFeaturePlugin({
     contract,
     name: "Parakeet Local Dictation (Beta)",
-    description: "Unofficial community beta for local on-device Parakeet speech-to-text dictation (macOS, Windows, Linux)",
+    description: "Unofficial community beta for local Parakeet dictation on macOS, Windows and Linux, with optional Nemotron Labs Unified ASR on Apple Silicon.",
     setup(api, events) {
       const pluginConfig = api.pluginConfig || {};
       const stateDir = resolveStateDir(pluginConfig);

@@ -334,8 +334,8 @@ function mountParakeetPage(container, initialContext) {
         return;
       }
       autoActivatePending = true;
-      setBanner('Downloading Parakeet model and starting local runtime…', false);
-      state = await invoke('setup', { model: draftModel || state.settings.model });
+      setBanner('Preparing the selected model and local runtime…', false);
+      state = await invoke('setup', { model: state.settings.model });
       schedulePoll();
       render();
     } catch (err) {
@@ -361,6 +361,7 @@ function mountParakeetPage(container, initialContext) {
           wholeWord: d.wholeWord !== false,
         }))
         .filter((d) => d.from && d.to);
+      const changedActiveModel = resolvedModel !== state.settings.model && getRoutingState().isFullyActive;
       state = await invoke('save_settings', {
         model: resolvedModel,
         autoStart: draftAutoStart,
@@ -372,7 +373,8 @@ function mountParakeetPage(container, initialContext) {
         dictionary: cleanedDict,
       });
       syncDraftFromState();
-      setBanner('Settings saved.', false);
+      if (changedActiveModel && state.installed && state.worker.ready) await wireOpenClawToParakeet();
+      setBanner(state.installed ? 'Settings saved.' : 'Model selected. Click Download & Activate to set it up.', false);
     } catch (err) {
       setBanner(`Save failed: ${err instanceof Error ? err.message : String(err)}`, true);
     } finally {
@@ -483,7 +485,7 @@ function mountParakeetPage(container, initialContext) {
         syncDraftFromState();
       }
       if (autoActivatePending && !state.setup.running) {
-        if (state.worker.ready) {
+        if (!state.setup.error && state.worker.ready && state.installed) {
           autoActivatePending = false;
           try {
             await wireOpenClawToParakeet();
@@ -582,24 +584,25 @@ function mountParakeetPage(container, initialContext) {
       el('h2', 'Set up local dictation on this device'),
       el(
         'p',
-        `Downloads the open-weight Parakeet speech model (CC-BY-4.0) once so OpenClaw can transcribe speech privately using ${host.accelerator || 'local hardware'}.`,
+        `Sets up ${selectedCatalog?.label || state.settings.model}${selectedCatalog ? ` (${selectedCatalog.license || 'CC-BY-4.0'})` : ''} for private dictation using ${host.accelerator || 'local hardware'}.`,
         'pk-muted',
       ),
     );
 
     const grid = el('div', undefined, 'pk-impact-grid');
-    const defaultSizeGb = selectedCatalog?.approxSizeGb ?? (host.backend === 'mlx' ? 2.51 : 0.64);
+    const sizeGb = selectedCatalog?.approxSizeGb;
+    const optionalRuntime = selectedCatalog?.runtime === 'mlx-audio';
     const runtimeMb = host.approxRuntimeMb ?? 450;
     const ramGb = host.approxRamGb ?? 1.5;
     grid.append(
       impactTile(
         'Disk',
-        `~${defaultSizeGb.toFixed(defaultSizeGb < 1 ? 2 : 1)} GB`,
-        state.host.freeDiskGb !== null
+        sizeGb ? `~${sizeGb} GB weights` : 'Local model',
+        optionalRuntime ? 'Plus a separate mlx-audio runtime (~535 MiB installed; varies)' : state.host.freeDiskGb !== null
           ? `${state.host.freeDiskGb} GB free (+ ~${runtimeMb} MB runtime)`
           : `+ ~${runtimeMb} MB isolated runtime`,
       ),
-      impactTile('Memory', `~${ramGb} GB active`, `${host.totalMemGb} GB total RAM`),
+      impactTile('Memory', optionalRuntime ? 'Varies by clip length' : `~${ramGb} GB active`, `${host.totalMemGb} GB total RAM`),
       impactTile('Compute', host.accelerator || 'Local compute', host.cpuModel || 'On-device'),
       impactTile('Privacy', '100% local', 'Audio never leaves this device'),
     );
@@ -651,13 +654,13 @@ function mountParakeetPage(container, initialContext) {
       runDownloadOrActivate,
       'primary',
     );
-    primaryBtn.disabled = !canWrite || state.setup.running || !host.readyToInstall;
+    primaryBtn.disabled = !canWrite || settingsDirty || saving || state.setup.running || !host.readyToInstall;
     actions.append(primaryBtn);
     setupCard.append(actions);
     return setupCard;
   }
 
-  function renderSettingsCard() {
+  function renderSettingsCard(canWrite) {
     const card = el('section', undefined, 'pk-card');
     card.append(el('h2', 'Dictation Settings'));
 
@@ -805,7 +808,7 @@ function mountParakeetPage(container, initialContext) {
 
     const actions = el('div', undefined, 'pk-actions');
     const saveBtn = btn(saving ? 'Saving…' : 'Save changes', saveSettings, 'primary');
-    saveBtn.disabled = saving || !settingsDirty;
+    saveBtn.disabled = !canWrite || saving || !settingsDirty;
     actions.append(saveBtn);
     card.append(actions);
     return card;
@@ -973,13 +976,11 @@ function mountParakeetPage(container, initialContext) {
     const routing = getRoutingState();
     const canWrite = context.host.connection?.canWrite !== false;
     const selectedCatalog =
-      state.catalog.find((m) => m.id === state.settings.model) || state.catalog[0];
+      state.catalog.find((m) => m.id === state.settings.model);
 
     root.append(renderStatusCard(routing, canWrite, selectedCatalog));
 
-    if (state.installed) {
-      root.append(renderSettingsCard());
-    }
+    if (!state.setup.running && canWrite) root.append(renderSettingsCard(canWrite));
 
     const secondary = el('div', undefined, 'pk-secondary');
     if (state.installed) {

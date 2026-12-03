@@ -1,8 +1,8 @@
 {
   "id": "openclaw-parakeet",
   "name": "Parakeet Local Dictation (Beta)",
-  "description": "Unofficial community beta for local on-device Parakeet speech-to-text dictation (macOS, Windows, Linux)",
-  "version": "0.5.0-beta.3",
+  "description": "Unofficial community beta for local Parakeet dictation on macOS, Windows and Linux, with optional Nemotron Labs Unified ASR on Apple Silicon.",
+  "version": "0.5.0-beta.4",
   "categories": [
     "voice"
   ],
@@ -46,7 +46,7 @@
   },
   "uiHints": {
     "model": {
-      "label": "Parakeet MLX model",
+      "label": "Local dictation model",
       "placeholder": "mlx-community/parakeet-tdt-0.6b-v3"
     },
     "autoStart": {
@@ -58,9 +58,9 @@
     }
   },
   "controlUi": {
-    "entry": "dist/control-ui/1fda231d3a4b122fa7845f61139a1cf80bd466342b81c4f61e7dd7708230609c/index.js",
+    "entry": "dist/control-ui/71f15a8a6e2e1335fead9bfb50efba0381978f52118036ad254095acec972139/index.js",
     "styles": [
-      "dist/control-ui/1fda231d3a4b122fa7845f61139a1cf80bd466342b81c4f61e7dd7708230609c/index.css"
+      "dist/control-ui/71f15a8a6e2e1335fead9bfb50efba0381978f52118036ad254095acec972139/index.css"
     ]
   },
   "mediaUnderstandingProviderMetadata": {

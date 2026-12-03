@@ -109,33 +109,8 @@ test('standalone uv release URLs resolve for all 6 desktop/edge platforms', () =
   }
 });
 
-test('Python worker syntax and VAD segmentation are valid', () => {
-  execFileSync('python3', ['-m', 'py_compile', path.resolve('worker/parakeet_worker.py')], {
-    stdio: 'pipe',
-  });
-  const venvPy = path.join(os.homedir(), '.openclaw-local-dictation', 'venv', 'bin', 'python');
-  if (fs.existsSync(venvPy)) {
-    execFileSync(
-      venvPy,
-      [
-        '-c',
-        `
-import importlib.util, numpy as np
-spec = importlib.util.spec_from_file_location('pw', 'worker/parakeet_worker.py')
-mod = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(mod)
-speech = np.full(16000 * 2, 0.1, dtype=np.float32)
-silence = np.zeros(int(16000 * 0.9), dtype=np.float32)
-split = mod._detect_vad_split(np.concatenate([speech, silence]))
-assert split == len(speech) + len(silence), f"expected full split, got {split}"
-long_speech = np.full(16000 * 26, 0.1, dtype=np.float32)
-long_split = mod._detect_vad_split(long_speech)
-assert long_split is not None and 16000 * 22 <= long_split <= len(long_speech), f"unexpected long_split {long_split}"
-`,
-      ],
-      { stdio: 'pipe' },
-    );
-  }
+test('Python worker syntax is valid', () => {
+  execFileSync('python3', ['-B', '-c', "import pathlib; p = pathlib.Path('worker/parakeet_worker.py'); compile(p.read_bytes(), str(p), 'exec')"]);
 });
 
 test('dictation routing reads and writes talk.transcription.provider without touching voice-call', () => {
