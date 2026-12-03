@@ -3,8 +3,7 @@ import { buildJsonPluginConfigSchema } from 'openclaw/plugin-sdk/plugin-entry';
 import { getToolPluginMetadata } from 'openclaw/plugin-sdk/tool-plugin';
 import { contract } from './contract.mjs';
 import { postProcessTranscript } from './postprocess.mjs';
-import { DEFAULT_MODEL, isNemotronModel, resolveStateDir } from './settings.mjs';
-import { acknowledgesStop, drainOnReady } from './nemotron-session.mjs';
+import { DEFAULT_MODEL, resolveStateDir } from './settings.mjs';
 import { createWorkerManager } from './worker-manager.mjs';
 
 const configSchema = {
@@ -104,9 +103,7 @@ export function createPlugin({ managerFactory } = {}) {
         createSession: (req) => {
           const settings = manager.getSettings();
           let closing = false;
-          const native = isNemotronModel(settings.model);
-          let drain;
-          const session = createRealtimeTranscriptionWebSocketSession({
+          return createRealtimeTranscriptionWebSocketSession({
             providerId: 'parakeet-local',
             callbacks: req,
             url: async () => {
@@ -146,13 +143,11 @@ export function createPlugin({ managerFactory } = {}) {
               if (event.message_type === 'session_started') {
                 closing = false;
                 transport.markReady();
-                drain?.ready();
                 return;
               }
               if (event.message_type === 'error' || typeof event.error === 'string') {
                 const err = new Error(event.error || 'Parakeet local realtime error');
-                drain?.acknowledged();
-                if (!transport.isReady() && !(native && closing)) {
+                if (!transport.isReady()) {
                   transport.failConnect(err);
                 } else {
                   req.onError?.(err);
@@ -160,9 +155,7 @@ export function createPlugin({ managerFactory } = {}) {
                 return;
               }
               if (event.message_type === 'partial_transcript' && event.text) {
-                // Native token deltas are append-only. Replacing an unfinished
-                // dictionary phrase or filler would retract an earlier partial.
-                const partialText = native ? postProcessTranscript(event.text) : applySettingsPostProcess(event.text, manager.getSettings());
+                const partialText = applySettingsPostProcess(event.text, manager.getSettings());
                 if (partialText) req.onPartial?.(partialText);
                 return;
               }
@@ -171,16 +164,12 @@ export function createPlugin({ managerFactory } = {}) {
                 if (finalText) {
                   req.onTranscript?.(finalText);
                 }
-                if (closing && acknowledgesStop(native, event)) {
-                  drain?.acknowledged();
+                if (closing) {
                   transport.closeNow();
                 }
               }
             },
           });
-          if (!native) return session;
-          drain = drainOnReady(session, req.onError);
-          return drain.provider;
         },
       }));
 

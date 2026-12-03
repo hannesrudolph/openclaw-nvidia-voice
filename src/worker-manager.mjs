@@ -8,7 +8,6 @@ import { fileURLToPath } from 'node:url';
 import {
   isNemotronModel,
   NEMOTRON_PACKAGE,
-  NEMOTRON_STREAM_PROTOCOL,
   getModelCatalog,
   isAppleSilicon,
   isLocalModelPath,
@@ -479,15 +478,6 @@ export function createWorkerManager({ stateDir, pluginConfig = {}, onChange = ()
     }
   }
 
-  function compatibleHealth(health, model) {
-    if (health && isNemotronModel(model) && (health.model !== model || health.nemotronStreamProtocol !== NEMOTRON_STREAM_PROTOCOL)) {
-      // Preserve this authenticated registry identity for an explicit Restart;
-      // don't serve old code, interrupt a recording, or spawn a second model.
-      return { ...health, ready: false, loading: false, error: 'Incompatible Nemotron worker. Finish any recording, then restart the worker in Parakeet Dictation.' };
-    }
-    return health;
-  }
-
   async function attachSharedWorkerIfHealthy(expectedModel) {
     const reg = readWorkerRegistry();
     if (!reg) return null;
@@ -499,7 +489,7 @@ export function createWorkerManager({ stateDir, pluginConfig = {}, onChange = ()
     if (reg.model && resolveModelPath(reg.model) !== resolvedExpected) {
       return null;
     }
-    const health = compatibleHealth(await probeEndpointHealth(reg.port, reg.token), resolvedExpected);
+    const health = await probeEndpointHealth(reg.port, reg.token);
     if (!health) return null;
     workerPort = reg.port;
     workerToken = reg.token;
@@ -514,7 +504,7 @@ export function createWorkerManager({ stateDir, pluginConfig = {}, onChange = ()
 
   async function fetchWorkerHealth() {
     if (workerPort && workerToken) {
-      const health = compatibleHealth(await probeEndpointHealth(workerPort, workerToken), settings.model);
+      const health = await probeEndpointHealth(workerPort, workerToken);
       if (health) {
         workerReady = Boolean(health.ready);
         workerLoading = Boolean(health.loading);
@@ -733,7 +723,6 @@ export function createWorkerManager({ stateDir, pluginConfig = {}, onChange = ()
 
     const existingHealth = await attachSharedWorkerIfHealthy(resolvedModel);
     if (existingHealth) {
-      if (isNemotronModel(resolvedModel) && existingHealth.error) throw new Error(existingHealth.error);
       if (existingHealth.ready || !waitForReady) {
         return;
       }
