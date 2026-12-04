@@ -18,8 +18,8 @@ import { resolveUvRelease, selectBackend } from '../src/worker-manager.mjs';
 import {
   buildActivateParakeetPatch,
   buildProviderBackup,
-  buildRestoreProviderPatch,
   buildSwitchProviderPatch,
+  buildUpdateActiveModelPatch,
   getRoutingState,
 } from '../src/routing.mjs';
 
@@ -139,14 +139,43 @@ test('dictation routing reads and writes talk.transcription.provider without tou
   assert.equal(activate.patch.tools.media.models[0].provider, 'parakeet-local');
   assert.equal(activate.patch.tools.media.models[1].provider, 'openai');
 
-  const switched = buildSwitchProviderPatch('elevenlabs', cfg, backup);
+  const active = { ...cfg, ...activate.patch };
+  const edited = { provider: 'openai', model: 'gpt-4o', capabilities: ['image'] };
+  active.tools.media.models[1] = edited;
+  const switched = buildSwitchProviderPatch('elevenlabs', active, backup);
   assert.deepEqual(switched.patch.talk, { transcription: { provider: 'elevenlabs' } });
   assert.equal(switched.patch.plugins, undefined);
+  assert.deepEqual(switched.patch.tools.media.models, [edited]);
   assert.deepEqual(switched.replacePaths, ['tools.media.models']);
+});
 
-  const restored = buildRestoreProviderPatch(backup);
-  assert.deepEqual(restored.patch.talk, { transcription: { provider: 'elevenlabs' } });
-  assert.equal(restored.patch.plugins, undefined);
+test('provider switch refuses to remove ambiguous local rows and never restores when none remains', () => {
+  const model = 'local-model';
+  const local = { provider: 'parakeet-local', model, capabilities: ['audio'] };
+  const audio = { provider: 'openai', model: 'whisper-1', capabilities: ['audio'] };
+  const withModels = (models) => ({ tools: { media: { models } } });
+  const backup = buildProviderBackup(withModels([audio]), null);
+  for (const models of [[local, local], [{ ...local, capabilities: ['audio', 'image'] }]]) {
+    assert.throws(() => buildSwitchProviderPatch('deepgram', withModels(models), backup), /Review your batch audio/);
+  }
+  assert.deepEqual(buildSwitchProviderPatch('deepgram', withModels([audio]), backup), {
+    patch: { talk: { transcription: { provider: 'deepgram' } } },
+    replacePaths: [],
+  });
+});
+
+test('reactivation updates just the existing local row without replaying an archived list', () => {
+  const prior = { provider: 'parakeet-local', model: 'old-cache', capabilities: ['audio'] };
+  const edited = { provider: 'openai', model: 'gpt-4o', capabilities: ['image'] };
+  const cfg = { talk: { transcription: { provider: 'deepgram' } }, tools: { media: { models: [prior, edited] } } };
+  assert.equal(buildUpdateActiveModelPatch(cfg, null, 'new-cache'), null);
+  assert.deepEqual(buildUpdateActiveModelPatch(cfg, null, 'new-cache', { activate: true }), {
+    patch: {
+      talk: { transcription: { provider: 'parakeet-local' } },
+      tools: { media: { models: [{ ...prior, model: 'new-cache' }, edited] } },
+    },
+    replacePaths: ['tools.media.models'],
+  });
 });
 
 test('unknown decoder tokens cannot flood the composer or swallow adjacent speech', () => {

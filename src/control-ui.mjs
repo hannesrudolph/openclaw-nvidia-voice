@@ -4,8 +4,8 @@ import { contract } from './contract.mjs';
 import {
   buildActivateParakeetPatch,
   buildProviderBackup,
-  buildRestoreProviderPatch,
   buildSwitchProviderPatch,
+  buildUpdateActiveModelPatch,
   getRoutingState as resolveRoutingState,
 } from './routing.mjs';
 import './control-ui.css';
@@ -153,14 +153,20 @@ function mountParakeetPage(container, initialContext) {
     settingsDirty = false;
   }
 
+  async function readGatewayConfig() {
+    const [cfgRes, catalogRes] = await Promise.all([
+      context.host.request('config.get', {}),
+      context.host.request('talk.catalog', {}).catch(() => null),
+    ]);
+    gatewayConfig = cfgRes?.config ?? null;
+    talkCatalog = catalogRes?.transcription ?? null;
+    if (!gatewayConfig) throw new Error('Gateway did not provide its config. Refresh and retry.');
+    return { config: gatewayConfig, baseHash: cfgRes?.hash || cfgRes?.baseHash };
+  }
+
   async function refreshGatewayConfig() {
     try {
-      const [cfgRes, catalogRes] = await Promise.all([
-        context.host.request('config.get', {}),
-        context.host.request('talk.catalog', {}).catch(() => null),
-      ]);
-      gatewayConfig = cfgRes?.config ?? cfgRes ?? null;
-      talkCatalog = catalogRes?.transcription ?? null;
+      await readGatewayConfig();
     } catch {
       gatewayConfig = null;
       talkCatalog = null;
@@ -219,14 +225,13 @@ function mountParakeetPage(container, initialContext) {
     return /saved but deferred/i.test(msg);
   }
 
-  async function patchGatewayConfig(rawObj, extra = {}) {
-    const cfgRes = await context.host.request('config.get', {});
-    const baseHash = cfgRes?.hash || cfgRes?.baseHash;
+  async function patchGatewayConfig({ patch, replacePaths }, baseHash) {
+    if (!baseHash) throw new Error('Gateway did not provide a config revision. Refresh and retry.');
     try {
       await context.host.request('config.patch', {
-        raw: JSON.stringify(rawObj),
-        ...extra,
-        ...(baseHash ? { baseHash } : {}),
+        raw: JSON.stringify(patch),
+        ...(replacePaths.length ? { replacePaths } : {}),
+        baseHash,
       });
       return { deferred: false };
     } catch (err) {
@@ -259,16 +264,11 @@ function mountParakeetPage(container, initialContext) {
         }
         return;
       }
-      await refreshGatewayConfig();
-      const { patch, replacePaths } = buildSwitchProviderPatch(
-        targetProvider,
-        gatewayConfig,
-        state?.settings?.providerBackup,
-      );
-      const { deferred } = await patchGatewayConfig(
-        patch,
-        replacePaths.length ? { replacePaths } : {},
-      );
+      const { config, baseHash } = await readGatewayConfig();
+      const { providerBackup } = state.settings;
+      const plan = buildSwitchProviderPatch(targetProvider, config, providerBackup);
+      const { deferred } = await patchGatewayConfig(plan, baseHash);
+      if (providerBackup) await settleProviderBackup(null);
       await refreshAll();
       if (deferred) {
         setTimeout(() => {
@@ -292,36 +292,29 @@ function mountParakeetPage(container, initialContext) {
     }
   }
 
-  async function ensureBackupSaved() {
-    if (state?.settings?.providerBackup) return;
-    const backup = buildProviderBackup(gatewayConfig, talkCatalog);
-    state = await invoke('record_provider_backup', { backupJson: JSON.stringify(backup) });
+  async function settleProviderBackup(backup) {
+    try {
+      state = await invoke('record_provider_backup', { backupJson: backup === null ? null : JSON.stringify(backup) });
+    } catch (err) {
+      throw new Error('Gateway config was saved, but the routing backup could not be updated.', { cause: err });
+    }
   }
 
   async function wireOpenClawToParakeet() {
-    await refreshGatewayConfig();
-    await ensureBackupSaved();
-    const { patch, replacePaths } = buildActivateParakeetPatch(gatewayConfig, state.settings.model);
-    const res = await patchGatewayConfig(patch, { replacePaths });
+    const { config, baseHash } = await readGatewayConfig();
+    const { model, providerBackup } = state.settings;
+    if (config?.tools?.media?.models?.some((entry) => entry.provider === 'parakeet-local')) {
+      const plan = buildUpdateActiveModelPatch(config, providerBackup, model, { activate: true });
+      if (!plan) return { deferred: false };
+      const res = await patchGatewayConfig(plan, baseHash);
+      await refreshGatewayConfig();
+      return res;
+    }
+    const backup = buildProviderBackup(config, talkCatalog);
+    const res = await patchGatewayConfig(buildActivateParakeetPatch(config, model), baseHash);
+    await settleProviderBackup(backup);
     await refreshGatewayConfig();
     return res;
-  }
-
-  async function restorePreviousProvider() {
-    const built = buildRestoreProviderPatch(state?.settings?.providerBackup);
-    if (!built) return;
-    try {
-      const { patch, replacePaths } = built;
-      await patchGatewayConfig(patch, replacePaths.length ? { replacePaths } : {});
-      state = await invoke('record_provider_backup', { backupJson: null });
-      await refreshAll();
-      setBanner('Switched dictation back to your previous provider.', false);
-    } catch (err) {
-      setBanner(
-        `Could not switch back: ${err instanceof Error ? err.message : String(err)}`,
-        true,
-      );
-    }
   }
 
   async function runDownloadOrActivate() {
@@ -361,7 +354,6 @@ function mountParakeetPage(container, initialContext) {
           wholeWord: d.wholeWord !== false,
         }))
         .filter((d) => d.from && d.to);
-      const changedActiveModel = resolvedModel !== state.settings.model && getRoutingState().isFullyActive;
       state = await invoke('save_settings', {
         model: resolvedModel,
         autoStart: draftAutoStart,
@@ -373,7 +365,19 @@ function mountParakeetPage(container, initialContext) {
         dictionary: cleanedDict,
       });
       syncDraftFromState();
-      if (changedActiveModel && state.installed && state.worker.ready) await wireOpenClawToParakeet();
+      if (state.installed && state.worker.ready) {
+        try {
+          const { config, baseHash } = await readGatewayConfig();
+          const plan = buildUpdateActiveModelPatch(config, state.settings.providerBackup, resolvedModel);
+          if (plan) {
+            await patchGatewayConfig(plan, baseHash);
+            await refreshGatewayConfig();
+          }
+        } catch (err) {
+          setBanner(`Settings saved, but routing was not changed: ${err instanceof Error ? err.message : String(err)}`, true);
+          return;
+        }
+      }
       setBanner(state.installed ? 'Settings saved.' : 'Model selected. Click Download & Activate to set it up.', false);
     } catch (err) {
       setBanner(`Save failed: ${err instanceof Error ? err.message : String(err)}`, true);
