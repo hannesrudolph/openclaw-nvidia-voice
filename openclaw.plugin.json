@@ -23,8 +23,7 @@
         "pattern": "^/"
       },
       "model": {
-        "type": "string",
-        "default": "mlx-community/parakeet-tdt-0.6b-v3"
+        "type": "string"
       },
       "autoStart": {
         "type": "boolean",
@@ -58,9 +57,9 @@
     }
   },
   "controlUi": {
-    "entry": "dist/control-ui/71f15a8a6e2e1335fead9bfb50efba0381978f52118036ad254095acec972139/index.js",
+    "entry": "dist/control-ui/e9c92836df7dac89dc801e5c1186ab62ac20ed94de320ba85b8469908e18ae1d/index.js",
     "styles": [
-      "dist/control-ui/71f15a8a6e2e1335fead9bfb50efba0381978f52118036ad254095acec972139/index.css"
+      "dist/control-ui/e9c92836df7dac89dc801e5c1186ab62ac20ed94de320ba85b8469908e18ae1d/index.css"
     ]
   },
   "mediaUnderstandingProviderMetadata": {

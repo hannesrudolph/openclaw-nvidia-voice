@@ -1437,7 +1437,7 @@ var configSchema = {
   additionalProperties: false,
   properties: {
     stateDir: { type: "string", minLength: 1, pattern: "^/" },
-    model: { type: "string", default: DEFAULT_MODEL },
+    model: { type: "string" },
     autoStart: { type: "boolean", default: true },
     workerPort: { type: "integer", minimum: 0, maximum: 65535, default: 0 },
     maxQueueDepth: { type: "integer", minimum: 1, maximum: 16, default: 4 }
