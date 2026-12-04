@@ -357,6 +357,7 @@ function saveSettings(stateDir, nextSettings, pluginConfig = {}, backend) {
 
 // src/worker-manager.mjs
 import crypto from "node:crypto";
+import { addAbortListener } from "node:events";
 import fs2 from "node:fs";
 import http from "node:http";
 import os2 from "node:os";
@@ -625,6 +626,7 @@ function createWorkerManager({ stateDir, pluginConfig = {}, onChange = () => {
   let workerModel = null;
   let workerError = null;
   let setupInFlight = null;
+  let realtimeInFlight;
   let setupState = {
     running: false,
     phase: "idle",
@@ -1398,7 +1400,7 @@ function createWorkerManager({ stateDir, pluginConfig = {}, onChange = () => {
       model: workerModel || resolveModelPath(settings.model)
     };
   }
-  async function ensureRealtimeEndpoint() {
+  async function prepareRealtimeEndpoint() {
     const health = await fetchWorkerHealth();
     if (health?.ready && workerPort && workerToken) {
       return getRealtimeEndpoint();
@@ -1408,6 +1410,20 @@ function createWorkerManager({ stateDir, pluginConfig = {}, onChange = () => {
       return getRealtimeEndpoint();
     }
     return null;
+  }
+  async function ensureRealtimeEndpoint({ signal } = {}) {
+    signal?.throwIfAborted();
+    realtimeInFlight ??= prepareRealtimeEndpoint().finally(() => {
+      realtimeInFlight = void 0;
+    });
+    if (!signal) return realtimeInFlight;
+    const abort = Promise.withResolvers();
+    const listener = addAbortListener(signal, () => abort.reject(signal.reason));
+    try {
+      return await Promise.race([realtimeInFlight, abort.promise]);
+    } finally {
+      listener[Symbol.dispose]();
+    }
   }
   function getSettings() {
     settings = loadSettings(stateDir, pluginConfig, backendPlan.backend);
@@ -1518,21 +1534,31 @@ function createPlugin({ managerFactory } = {}) {
           return Boolean(manager.isVenvInstalled() && manager.isModelCached(current.model));
         },
         createSession: (req) => {
-          const settings = manager.getSettings();
+          manager.getSettings();
+          const startup = new AbortController();
+          let initialConnect;
+          let initialEndpoint;
+          let started = false;
           let closing = false;
-          return createRealtimeTranscriptionWebSocketSession({
+          async function requireEndpoint(options) {
+            const endpoint = await manager.ensureRealtimeEndpoint(options);
+            if (!endpoint) {
+              throw new Error(
+                "Parakeet Local Dictation is not set up yet. Open the Parakeet Dictation plugin page and click Download & Activate."
+              );
+            }
+            return endpoint;
+          }
+          const session = createRealtimeTranscriptionWebSocketSession({
             providerId: "parakeet-local",
             callbacks: req,
-            url: async () => {
-              const endpoint = await manager.ensureRealtimeEndpoint();
-              if (!endpoint) {
-                throw new Error(
-                  "Parakeet Local Dictation is not set up yet. Open the Parakeet Dictation plugin page and click Download & Activate."
-                );
-              }
-              return endpoint.url;
-            },
+            url: async () => (initialEndpoint ?? await requireEndpoint()).url,
             headers: async () => {
+              if (initialEndpoint) {
+                const { headers } = initialEndpoint;
+                initialEndpoint = void 0;
+                return headers;
+              }
               const endpoint = manager.getRealtimeEndpoint() || await manager.ensureRealtimeEndpoint();
               return endpoint ? endpoint.headers : {};
             },
@@ -1587,6 +1613,31 @@ function createPlugin({ managerFactory } = {}) {
               }
             }
           });
+          async function connectWhenReady() {
+            try {
+              req.assertCurrent?.();
+              const endpoint = await requireEndpoint({ signal: startup.signal });
+              startup.signal.throwIfAborted();
+              req.assertCurrent?.();
+              initialEndpoint = endpoint;
+            } catch (error) {
+              if (startup.signal.aborted) return;
+              req.onError?.(error);
+              throw error;
+            }
+            started = true;
+            return session.connect();
+          }
+          return {
+            connect: () => started ? session.connect() : initialConnect ??= connectWhenReady(),
+            sendAudio: (audio) => session.sendAudio(audio),
+            close() {
+              startup.abort();
+              initialEndpoint = void 0;
+              session.close();
+            },
+            isConnected: () => session.isConnected()
+          };
         }
       }));
       const pendingUploads = /* @__PURE__ */ new Map();

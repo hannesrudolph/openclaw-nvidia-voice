@@ -101,21 +101,31 @@ export function createPlugin({ managerFactory } = {}) {
           return Boolean(manager.isVenvInstalled() && manager.isModelCached(current.model));
         },
         createSession: (req) => {
-          const settings = manager.getSettings();
+          manager.getSettings();
+          const startup = new AbortController();
+          let initialConnect;
+          let initialEndpoint;
+          let started = false;
           let closing = false;
-          return createRealtimeTranscriptionWebSocketSession({
+          async function requireEndpoint(options) {
+            const endpoint = await manager.ensureRealtimeEndpoint(options);
+            if (!endpoint) {
+              throw new Error(
+                'Parakeet Local Dictation is not set up yet. Open the Parakeet Dictation plugin page and click Download & Activate.',
+              );
+            }
+            return endpoint;
+          }
+          const session = createRealtimeTranscriptionWebSocketSession({
             providerId: 'parakeet-local',
             callbacks: req,
-            url: async () => {
-              const endpoint = await manager.ensureRealtimeEndpoint();
-              if (!endpoint) {
-                throw new Error(
-                  'Parakeet Local Dictation is not set up yet. Open the Parakeet Dictation plugin page and click Download & Activate.',
-                );
-              }
-              return endpoint.url;
-            },
+            url: async () => (initialEndpoint ?? (await requireEndpoint())).url,
             headers: async () => {
+              if (initialEndpoint) {
+                const { headers } = initialEndpoint;
+                initialEndpoint = undefined;
+                return headers;
+              }
               const endpoint = manager.getRealtimeEndpoint() || (await manager.ensureRealtimeEndpoint());
               return endpoint ? endpoint.headers : {};
             },
@@ -170,6 +180,32 @@ export function createPlugin({ managerFactory } = {}) {
               }
             },
           });
+
+          async function connectWhenReady() {
+            try {
+              req.assertCurrent?.();
+              const endpoint = await requireEndpoint({ signal: startup.signal });
+              startup.signal.throwIfAborted();
+              req.assertCurrent?.();
+              initialEndpoint = endpoint;
+            } catch (error) {
+              if (startup.signal.aborted) return;
+              req.onError?.(error);
+              throw error;
+            }
+            started = true;
+            return session.connect();
+          }
+          return {
+            connect: () => started ? session.connect() : (initialConnect ??= connectWhenReady()),
+            sendAudio: (audio) => session.sendAudio(audio),
+            close() {
+              startup.abort();
+              initialEndpoint = undefined;
+              session.close();
+            },
+            isConnected: () => session.isConnected(),
+          };
         },
       }));
 

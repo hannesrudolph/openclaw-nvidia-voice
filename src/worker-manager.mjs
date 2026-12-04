@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { addAbortListener } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -294,6 +295,7 @@ export function createWorkerManager({ stateDir, pluginConfig = {}, onChange = ()
   let workerModel = null;
   let workerError = null;
   let setupInFlight = null;
+  let realtimeInFlight;
   let setupState = {
     running: false,
     phase: 'idle',
@@ -1136,7 +1138,7 @@ export function createWorkerManager({ stateDir, pluginConfig = {}, onChange = ()
     };
   }
 
-  async function ensureRealtimeEndpoint() {
+  async function prepareRealtimeEndpoint() {
     const health = await fetchWorkerHealth();
     if (health?.ready && workerPort && workerToken) {
       return getRealtimeEndpoint();
@@ -1146,6 +1148,19 @@ export function createWorkerManager({ stateDir, pluginConfig = {}, onChange = ()
       return getRealtimeEndpoint();
     }
     return null;
+  }
+
+  async function ensureRealtimeEndpoint({ signal } = {}) {
+    signal?.throwIfAborted();
+    realtimeInFlight ??= prepareRealtimeEndpoint().finally(() => { realtimeInFlight = undefined; });
+    if (!signal) return realtimeInFlight;
+    const abort = Promise.withResolvers();
+    const listener = addAbortListener(signal, () => abort.reject(signal.reason));
+    try {
+      return await Promise.race([realtimeInFlight, abort.promise]);
+    } finally {
+      listener[Symbol.dispose]();
+    }
   }
 
   function getSettings() {
