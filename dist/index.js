@@ -1584,6 +1584,10 @@ function createPlugin({ managerFactory } = {}) {
             },
             onMessage: (event, transport) => {
               if (event.message_type === "session_started") {
+                if (event.stop_ack !== true) {
+                  transport.failConnect(new Error("The local dictation worker is out of date. Restart the worker in Parakeet Dictation."));
+                  return;
+                }
                 closing = false;
                 transport.markReady();
                 return;
@@ -1607,7 +1611,7 @@ function createPlugin({ managerFactory } = {}) {
                 if (finalText) {
                   req.onTranscript?.(finalText);
                 }
-                if (closing) {
+                if (closing && event.reason === "stop") {
                   transport.closeNow();
                 }
               }

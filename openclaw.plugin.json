@@ -2,7 +2,7 @@
   "id": "openclaw-parakeet",
   "name": "Parakeet Local Dictation (Beta)",
   "description": "Unofficial community beta for local Parakeet dictation on macOS, Windows and Linux, with optional Nemotron Unified and 3.5 ASR models on Apple Silicon.",
-  "version": "1.0.0-beta.2",
+  "version": "1.0.0-beta.3",
   "categories": [
     "voice"
   ],
@@ -57,9 +57,9 @@
     }
   },
   "controlUi": {
-    "entry": "dist/control-ui/400c09845e77fc7758600105c82be354623f9b025f7bf656a331debb651c0ce0/index.js",
+    "entry": "dist/control-ui/8007d434531157ca653a3dab4237743cbfc4796a3e5ab80285acd5cb6347a601/index.js",
     "styles": [
-      "dist/control-ui/400c09845e77fc7758600105c82be354623f9b025f7bf656a331debb651c0ce0/index.css"
+      "dist/control-ui/8007d434531157ca653a3dab4237743cbfc4796a3e5ab80285acd5cb6347a601/index.css"
     ]
   },
   "mediaUnderstandingProviderMetadata": {
