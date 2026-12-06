@@ -53,9 +53,9 @@ class Adapters(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await send(pcm), {'message_type': 'partial_transcript', 'text': 'local speech'})
             # Append silence to trigger a mid-session VAD commit.
             final = {'message_type': 'committed_transcript', 'text': 'local speech'}
-            self.assertEqual(await send(bytes(32000)), final)
-            self.assertEqual(await send(pcm, True), final)
-            self.assertEqual(await send(bytes(2000), True), {**final, 'text': ''})
+            self.assertEqual(await send(bytes(32000)), {**final, 'reason': 'segment'})
+            self.assertEqual(await send(pcm, True), {**final, 'reason': 'stop'})
+            self.assertEqual(await send(bytes(2000), True), {**final, 'reason': 'stop', 'text': ''})
             await ws.close()
         self.assertEqual(model.generate.call_count, 4)
 

@@ -14,7 +14,7 @@ const token = 'synthetic-worker-token';
 const frame = Buffer.from([0x7f, 0xff]);
 const nextFrame = Buffer.from([0xff, 0x7f]);
 
-async function workerFixture(t, { ready: initialReady = false, announceSession = true } = {}) {
+async function workerFixture(t, { ready: initialReady = false, announceSession = true, lateFinal } = {}) {
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'parakeet-startup-'));
   const model = path.join(stateDir, 'model');
   const venv = path.join(stateDir, 'venv', process.platform === 'win32' ? 'Scripts' : 'bin');
@@ -91,16 +91,20 @@ async function workerFixture(t, { ready: initialReady = false, announceSession =
         }
         if (message.commit) {
           commits++;
-          ws.send(JSON.stringify({ message_type: 'committed_transcript', text: '' }));
+          if (lateFinal !== undefined) {
+            ws.send(JSON.stringify({ message_type: 'committed_transcript', reason: 'segment', text: 'Before the pause' }));
+            setTimeout(() => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ message_type: 'committed_transcript', reason: 'stop', text: lateFinal })); }, 500);
+          } else ws.send(JSON.stringify({ message_type: 'committed_transcript', reason: 'stop', text: '' }));
         }
       });
       opened.resolve();
-      if (announceSession) ws.send(JSON.stringify({ message_type: 'session_started' }));
+      if (announceSession) ws.send(JSON.stringify({ message_type: 'session_started', stop_ack: true }));
     });
   }
   await listen(token);
 
   const errors = [];
+  const transcripts = [];
   plugin.register({
     id: plugin.id,
     pluginConfig: { stateDir, model },
@@ -109,7 +113,7 @@ async function workerFixture(t, { ready: initialReady = false, announceSession =
     registerRealtimeTranscriptionProvider(factory) {
       const provider = factory({ createRealtimeTranscriptionWebSocketSession });
       newSession = () => {
-        const candidate = provider.createSession({ onError: error => errors.push(error.message) });
+        const candidate = provider.createSession({ onTranscript: text => transcripts.push(text), onError: error => errors.push(error.message) });
         sessions.add(candidate);
         return candidate;
       };
@@ -118,7 +122,7 @@ async function workerFixture(t, { ready: initialReady = false, announceSession =
     session: { controls: { registerSessionAction() {} } },
   });
   return {
-    session, newSession, errors, opened: opened.promise,
+    session, newSession, errors, transcripts, opened: opened.promise,
     async receive(count) {
       while (received.length < count) await once(messages, 'audio');
       return received;
@@ -272,3 +276,15 @@ test('a worker that never becomes ready has a bounded failure and never connects
   assert.equal(worker.socketAttempts, 0);
   assert.match(worker.errors.join('\n'), /timed out|timeout/i);
 });
+
+for (const tail of ['Last words', '']) {
+  test(`Stop waits for its own acknowledgement after a pause (tail: ${JSON.stringify(tail)})`, { timeout: 3000 }, async t => {
+    const worker = await workerFixture(t, { ready: true, lateFinal: tail });
+    await worker.session.connect();
+    const start = performance.now();
+    await worker.finish();
+    assert.ok(performance.now() - start >= 490);
+    assert.deepEqual(worker.transcripts, tail ? ['Before the pause', tail] : ['Before the pause']);
+    assert.deepEqual(worker.errors, []);
+  });
+}

@@ -446,7 +446,7 @@ async def handle_realtime(request: web.Request) -> web.WebSocketResponse:
         await ws.close()
         return ws
 
-    if not await _safe_send_json(ws, {"message_type": "session_started", "model": state.model_id}):
+    if not await _safe_send_json(ws, {"message_type": "session_started", "model": state.model_id, "stop_ack": True}):
         return ws
 
     # Shared buffer between the non-blocking WebSocket reader and background transcriber.
@@ -480,11 +480,11 @@ async def handle_realtime(request: web.Request) -> web.WebSocketResponse:
                 last_partial_len = 0
                 last_partial_text = ""
                 if len(audio) < 800:
-                    await _safe_send_json(ws, {"message_type": "committed_transcript", "text": ""})
+                    await _safe_send_json(ws, {"message_type": "committed_transcript", "reason": "stop", "text": ""})
                 else:
                     text = await run_inference(audio)
                     state.completed_jobs += 1
-                    await _safe_send_json(ws, {"message_type": "committed_transcript", "text": text})
+                    await _safe_send_json(ws, {"message_type": "committed_transcript", "reason": "stop", "text": text})
                 if reader_done and len(buf) == 0 and not commit_pending:
                     break
                 if len(buf) > 0 or commit_pending:
@@ -508,7 +508,7 @@ async def handle_realtime(request: web.Request) -> web.WebSocketResponse:
                 text = await run_inference(segment)
                 state.completed_jobs += 1
                 if text:
-                    await _safe_send_json(ws, {"message_type": "committed_transcript", "text": text})
+                    await _safe_send_json(ws, {"message_type": "committed_transcript", "reason": "segment", "text": text})
                 if commit_pending or len(buf) >= partial_stride_samples:
                     wakeup.set()
                 continue
