@@ -1,4 +1,8 @@
-# Parakeet Local Dictation for OpenClaw (`@hannesrudolph/openclaw-parakeet`) — Unofficial Beta
+# Parakeet Local Dictation for OpenClaw
+
+[Open Parakeet Dictation setup](/plugin?plugin=openclaw-parakeet&id=parakeet) (installed Control UI listing, gateway at the site root).
+
+**After install: Pages → Parakeet Dictation → Download & Activate.** Use this menu path on gateways with a URL prefix, or when reading on GitHub or ClawHub. The listing’s **Settings** button opens advanced configuration, not setup.
 
 > **Unofficial Community Beta (`v1.0.0-beta.3`)**
 > This is an independent community-maintained beta plugin for running open-weight **Parakeet** speech-to-text models (released under [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/legalcode.en) by NVIDIA) locally in OpenClaw. It is **not** an official NVIDIA product and is not affiliated with, endorsed by, or sponsored by NVIDIA Corporation.
@@ -19,7 +23,7 @@ openclaw plugins install @hannesrudolph/openclaw-parakeet
 openclaw plugins install git:https://github.com/hannesrudolph/openclaw-parakeet
 ```
 
-After installing, open **Parakeet Dictation** in the OpenClaw Control UI and click **Download & Activate**. Keep the page open: once the worker is ready, that click selects Parakeet for this gateway’s chat microphone and batch audio. If you leave during the download, setup continues without changing routing; return and choose **Use for dictation**. A gateway with the selected model and runtime already installed can use that button without repeating setup. If the gateway configuration changes in the meantime, review the new routing before activating.
+Keep the setup page open: once the worker is ready, that click selects Parakeet for this gateway’s chat microphone and batch audio. If you leave during the download, setup continues without changing routing; return and choose **Use for dictation**. A gateway with the selected model and runtime already installed can use that button without repeating setup. If the gateway configuration changes in the meantime, review the new routing before activating.
 
 ## If dictation stops after an OpenClaw upgrade
 

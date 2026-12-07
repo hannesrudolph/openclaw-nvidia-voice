@@ -4,7 +4,7 @@
   "private": false,
   "type": "module",
   "license": "MIT",
-  "description": "Unofficial community beta for local Parakeet dictation on macOS, Windows and Linux, with optional Nemotron Unified and 3.5 ASR models on Apple Silicon.",
+  "description": "Local speech-to-text for OpenClaw. After install: Pages → Parakeet Dictation → Download & Activate. Unofficial community beta for macOS, Windows and Linux.",
   "repository": {
     "type": "git",
     "url": "https://github.com/hannesrudolph/openclaw-parakeet.git"
