@@ -11,7 +11,7 @@
 ### From ClawHub (recommended)
 
 ```bash
-openclaw plugins install clawhub:@hannesrudolph/openclaw-nvidia-voice@1.0.0-beta.5
+openclaw plugins install clawhub:@hannesrudolph/openclaw-nvidia-voice@1.0.0-beta.6
 ```
 
 ### From GitHub
@@ -19,7 +19,7 @@ openclaw plugins install clawhub:@hannesrudolph/openclaw-nvidia-voice@1.0.0-beta
 Review the source before using this alternative. On current OpenClaw versions `--force` confirms a non-ClawHub source and allows an existing installation to be replaced.
 
 ```bash
-openclaw plugins install git:https://github.com/hannesrudolph/openclaw-nvidia-voice@v1.0.0-beta.5 --force
+openclaw plugins install git:https://github.com/hannesrudolph/openclaw-nvidia-voice@v1.0.0-beta.6 --force
 ```
 
 On a supported gateway with enough RAM and disk, network access for downloads, and permission to change configuration, **Download & Activate** is the single setup action. Keep the setup page open: once the worker is ready, that click selects the local model for this gateway’s chat microphone and batch audio. If you leave during the download, setup continues without changing routing; return and choose **Use for dictation**. A gateway with the selected model and runtime already installed can use that button without repeating setup. If the gateway configuration changes in the meantime, review the new routing before activating. Installation and any browser microphone permission prompt are separate. In a chat, click **Dictation**, speak, then **Stop and keep text** to leave the transcript as an unsent draft.
@@ -31,7 +31,7 @@ This is a package rename, not a second provider. Existing bookmarks (`/plugin?pl
 If you already have `@hannesrudolph/openclaw-parakeet`, **replace it; don’t install two copies or uninstall the old ID afterward**. For an ordinary managed install, back up the profile configuration and note the current model, microphone provider and batch routing. Once the new ClawHub listing is available, run these commands with the CLI for that gateway (add `--profile <name>` before `plugins` for a named profile):
 
 ```sh
-openclaw plugins install 'clawhub:@hannesrudolph/openclaw-nvidia-voice@1.0.0-beta.5' --force --no-enable
+openclaw plugins install 'clawhub:@hannesrudolph/openclaw-nvidia-voice@1.0.0-beta.6' --force --no-enable
 openclaw plugins inspect openclaw-parakeet --json
 ```
 
@@ -89,7 +89,9 @@ Depending on your hardware, the plugin automatically selects the matching pre-ex
 
 When upgrading a gateway with a running worker, finish active recordings, then **Stop worker** and start it from the updated plugin so the shared process uses the new limits. No model download is needed.
 
-Batch uploads stream to temporary files, up to 32 MiB each. `maxQueueDepth` (default 4, range 1–16) includes uploads, queued files, and active batch inference. A full worker returns HTTP 429 before reading the upload; an oversized upload returns 413.
+Batch uploads stream to temporary files, up to 32 MiB each. `maxQueueDepth` (default 4, range 1–16) includes uploads, queued files, and active batch inference. A full worker returns HTTP 429 before reading the upload. Uploaded clips (including WAV and Control UI mic tests) may contain up to **60 seconds** of audio after normalization: 960,000 mono samples at 16 kHz, or 1,920,000 PCM16 bytes. The worker counts decoder output as it arrives. Exceeding either the upload or decoded limit rejects the entire clip with HTTP 413; it never transcribes a truncated prefix. Split longer recordings before uploading.
+
+Conversion runs outside the shared model lock, with a 30-second deadline (HTTP 408). Each accepted clip makes at most one inference call on the resident model. The sample limit bounds its input, not native execution time: once inference starts, cancellation retains the slot and model lock until that call exits.
 
 Live dictation accepts up to four simultaneous sessions. Each frame can carry up to two seconds of mono G.711 μ-law at 8 kHz or PCM16 at 16 kHz. The worker commits segments at pauses or around 25 seconds of continuous speech, freeing space for the next segment. The 32-second pending-audio limit is **not** a limit on total dictation time. If inference falls too far behind, the worker reports a backlog error and closes the session rather than silently dropping audio. Already committed text is unaffected. Idle connections close after two minutes.
 
@@ -103,7 +105,7 @@ uv run --isolated --python 3.12 --with numpy --with aiohttp --with imageio-ffmpe
 
 ## Beta Notes & Feedback
 
-This release is **1.0.0-beta.5**. Please report issues or hardware/platform feedback on [GitHub Issues](https://github.com/hannesrudolph/openclaw-nvidia-voice/issues).
+This release is **1.0.0-beta.6**. Please report issues or hardware/platform feedback on [GitHub Issues](https://github.com/hannesrudolph/openclaw-nvidia-voice/issues).
 
 ## License & Attribution
 

@@ -15,7 +15,6 @@ import json
 import os
 import shutil
 import signal
-import subprocess
 import sys
 import tempfile
 import time
@@ -132,32 +131,66 @@ def ensure_ffmpeg_on_path() -> None:
     os.environ["PATH"] = f"{shim_dir}{os.pathsep}{os.environ.get('PATH', '')}"
 
 
-def convert_to_wav_16k(src_path: Path, dst_path: Path) -> None:
-    ffmpeg = resolve_ffmpeg_binary()
-    proc = subprocess.run(
-        [
-            ffmpeg,
-            "-y",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-i",
-            str(src_path),
-            "-ac",
-            "1",
-            "-ar",
-            "16000",
-            "-c:a",
-            "pcm_s16le",
-            str(dst_path),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=60,
+class BatchAudioError(Exception):
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
+
+
+async def _stop_decoder(proc):
+    if proc.returncode is None:
+        try:
+            proc.kill()
+        except ProcessLookupError:
+            pass
+    # A paused stdout pipe can prevent asyncio from completing wait(). Drain
+    # the bounded pipe after killing the child; never accumulate diagnostics.
+    while await proc.stdout.read(65536):
+        pass
+    await proc.wait()
+
+
+async def convert_to_wav_16k(src_path: Path, dst_path: Path, limits) -> None:
+    # Measure actual mono PCM16 output, not container duration, bitrate or a
+    # WAV header. Reading one extra byte distinguishes exactly-full from too long.
+    proc = await asyncio.create_subprocess_exec(
+        resolve_ffmpeg_binary(), "-nostdin", "-hide_banner", "-loglevel", "error",
+        "-xerror", "-threads", "1", "-protocol_whitelist", "file", "-i", str(src_path),
+        "-map", "0:a:0", "-filter_threads", "1", "-ac", "1", "-ar", "16000",
+        "-threads", "1", "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1",
+        stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL, limit=65536,
     )
-    if proc.returncode != 0:
-        detail = (proc.stderr or proc.stdout or "ffmpeg conversion failed").strip()
-        raise RuntimeError(f"Audio conversion failed: {detail[:300]}")
+    cap = 2 * limits.batch_samples
+    size = 0
+    try:
+        async with asyncio.timeout(limits.decoder_seconds):
+            with wave.open(str(dst_path), "wb") as wav:
+                wav.setparams((1, 2, 16000, 0, "NONE", ""))
+                while chunk := await proc.stdout.read(min(65536, cap - size + 1)):
+                    size += len(chunk)
+                    if size > cap:
+                        raise BatchAudioError(413, f"Decoded audio exceeds {limits.batch_samples / 16000:g} seconds")
+                    wav.writeframesraw(chunk)
+            if await proc.wait() != 0 or not size or size % 2:
+                raise BatchAudioError(422, "Audio could not be decoded")
+    except asyncio.TimeoutError as exc:
+        raise BatchAudioError(408, "Audio conversion timed out") from exc
+    finally:
+        if proc.returncode is None or not proc.stdout.at_eof():
+            # Do not release the admission slot or unlink files until reaped,
+            # even on a second cancellation during cleanup.
+            cleanup = asyncio.create_task(_stop_decoder(proc))
+            try:
+                await asyncio.shield(cleanup)
+            except asyncio.CancelledError:
+                while not cleanup.done():
+                    try:
+                        await asyncio.shield(cleanup)
+                    except asyncio.CancelledError:
+                        continue
+                cleanup.result()
+                raise
 
 
 def _is_local_path(model_id: str) -> bool:
@@ -183,6 +216,8 @@ def _infer_onnx_model_name(local_path: str) -> str:
 @dataclass(frozen=True)
 class AudioLimits:
     batch_bytes: int = 32 * 1024 * 1024
+    batch_samples: int = 60 * 16000  # one bounded inference on the resident model
+    decoder_seconds: float = 30
     realtime_sessions: int = 4
     frame_samples: int = 2 * 16000       # normalized mono samples
     pending_samples: int = 32 * 16000   # room for a 25-second segment plus inference lag
@@ -385,17 +420,21 @@ async def handle_transcribe(request: web.Request) -> web.Response:
                         out.write(chunk)
             if not total:
                 return web.json_response({"error": "Empty audio payload"}, status=400)
+            wav_path = raw_path.with_name("normalized.wav")
+            await convert_to_wav_16k(raw_path, wav_path, state.limits)
             async with state.inference_lock:
                 state.queued_jobs -= 1
                 queued = False
                 state.active_jobs += 1
                 try:
-                    text = await run_native(_run_batch_transcribe, state, raw_path)
+                    text = await run_native(state.transcribe_file_sync, wav_path)
                 finally:
                     state.active_jobs -= 1
                 state.completed_jobs += 1
                 return web.json_response({"text": text, "model": state.model_id,
                                           "elapsedMs": int((time.monotonic() - t0) * 1000)})
+    except BatchAudioError as exc:
+        return web.json_response({"error": str(exc)}, status=exc.status)
     except asyncio.TimeoutError:
         return web.json_response({"error": "Audio upload timed out"}, status=408)
     except Exception as exc:
@@ -404,12 +443,6 @@ async def handle_transcribe(request: web.Request) -> web.Response:
         if queued:
             state.queued_jobs -= 1
         state.batch_slots -= 1
-
-
-def _run_batch_transcribe(state: WorkerState, raw_path: Path) -> str:
-    wav_path = raw_path.with_name("normalized.wav")
-    convert_to_wav_16k(raw_path, wav_path)
-    return state.transcribe_file_sync(wav_path)
 
 
 def _segment_rms(samples: np.ndarray) -> float:
