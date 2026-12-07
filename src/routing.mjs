@@ -11,7 +11,7 @@ export function getRoutingState(gatewayConfig, talkCatalog) {
     isBatchLocal: firstAudio?.provider === 'parakeet-local',
     isStreamingLocal: activeProvider === 'parakeet-local',
     isFullyActive:
-      firstAudio?.provider === 'parakeet-local' && activeProvider === 'parakeet-local',
+      gatewayConfig?.tools?.media?.audio?.enabled !== false && firstAudio?.provider === 'parakeet-local' && activeProvider === 'parakeet-local',
   };
 }
 
@@ -53,7 +53,7 @@ function ownedLocalIndex(models, backup) {
   if (typeof model !== 'string' || !model || !sameConfigValue(models[index], localAudioRow(model)) ||
       models.some((entry, i) => i !== index && entry.provider === 'parakeet-local') ||
       (Array.isArray(backup?.mediaModels) && backup.mediaModels.some((entry) => entry.provider === 'parakeet-local'))) {
-    throw new Error('Review your batch audio models before changing the Parakeet route.');
+    throw new Error('Review your batch audio models before changing the local dictation route.');
   }
   return index;
 }
@@ -109,7 +109,7 @@ export function buildUpdateActiveModelPatch(gatewayConfig, backup, nextModel, { 
   const owned = ownedLocalIndex(models, backup);
   if (owned < 0 || models.some((entry, index) => index !== owned &&
       (!Array.isArray(entry.capabilities) || entry.capabilities.includes('audio')))) {
-    throw new Error('Review your batch audio models before changing the active Parakeet model.');
+    throw new Error('Review your batch audio models before changing the active dictation model.');
   }
 
   const patch = {};
@@ -117,6 +117,9 @@ export function buildUpdateActiveModelPatch(gatewayConfig, backup, nextModel, { 
   if (models[owned].model !== nextModel) {
     patch.tools = { media: { models: models.map((entry, index) => index === owned ? localAudioRow(nextModel) : entry) } };
     replacePaths.push('tools.media.models');
+  }
+  if (activate && gatewayConfig?.tools?.media?.audio?.enabled === false) {
+    (patch.tools ??= { media: {} }).media.audio = { enabled: true };
   }
   if (activate && !hasLocalTalk) patch.talk = { transcription: { provider: 'parakeet-local' } };
   return Object.keys(patch).length ? { patch, replacePaths } : null;

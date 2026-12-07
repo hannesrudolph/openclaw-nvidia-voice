@@ -1,8 +1,8 @@
 {
   "id": "openclaw-parakeet",
-  "name": "Parakeet Local Dictation (Beta)",
-  "description": "Unofficial community beta for local Parakeet dictation on macOS, Windows and Linux, with optional Nemotron Unified and 3.5 ASR models on Apple Silicon.",
-  "version": "1.0.0-beta.3",
+  "name": "NVIDIA Voice (Unofficial Beta)",
+  "description": "Local speech-to-text. After install on an eligible gateway: Pages → NVIDIA Voice (Unofficial Beta) → Download & Activate. Independent community plugin; not affiliated with NVIDIA.",
+  "version": "1.0.0-beta.4",
   "categories": [
     "voice"
   ],
@@ -49,7 +49,8 @@
       "placeholder": "mlx-community/parakeet-tdt-0.6b-v3"
     },
     "autoStart": {
-      "label": "Start local worker automatically when installed"
+      "label": "Start local worker automatically when installed",
+      "help": "First-time setup: Pages → NVIDIA Voice (Unofficial Beta) → Download & Activate. This switch only starts an already installed worker."
     },
     "stateDir": {
       "label": "Local data directory",
@@ -57,9 +58,9 @@
     }
   },
   "controlUi": {
-    "entry": "dist/control-ui/8007d434531157ca653a3dab4237743cbfc4796a3e5ab80285acd5cb6347a601/index.js",
+    "entry": "dist/control-ui/1246646e087d8a6eeac2b205659ef13f924fde5049b136f21ec4566332fbb9e3/index.js",
     "styles": [
-      "dist/control-ui/8007d434531157ca653a3dab4237743cbfc4796a3e5ab80285acd5cb6347a601/index.css"
+      "dist/control-ui/1246646e087d8a6eeac2b205659ef13f924fde5049b136f21ec4566332fbb9e3/index.css"
     ]
   },
   "mediaUnderstandingProviderMetadata": {

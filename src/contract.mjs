@@ -58,7 +58,7 @@ export const contract = defineFeatureContract({
     },
     setup: {
       kind: 'action',
-      description: 'Download and configure isolated Parakeet MLX runtime and start the loopback worker',
+      description: 'Download and configure isolated local dictation runtime and start the loopback worker',
       input: Type.Object(
         {
           model: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
@@ -70,7 +70,7 @@ export const contract = defineFeatureContract({
     },
     worker_control: {
       kind: 'action',
-      description: 'Start, stop, or restart the resident loopback Parakeet worker',
+      description: 'Start, stop, or restart the resident loopback dictation worker',
       input: Type.Object(
         {
           action: Type.Union([
@@ -99,7 +99,7 @@ export const contract = defineFeatureContract({
     },
     delete_cache: {
       kind: 'action',
-      description: 'Stop worker if running and remove downloaded Parakeet model cache',
+      description: 'Stop worker if running and remove downloaded local model cache',
       input: Type.Object({}, { additionalProperties: false }),
       output: JsonResult,
     },
@@ -131,7 +131,7 @@ export const contract = defineFeatureContract({
     },
     test_transcribe: {
       kind: 'action',
-      description: 'Transcribe an uploaded mic test clip through the local Parakeet worker',
+      description: 'Transcribe an uploaded mic test clip through the local dictation worker',
       input: Type.Object(
         {
           uploadId: Type.String({ minLength: 4, maxLength: 64 }),

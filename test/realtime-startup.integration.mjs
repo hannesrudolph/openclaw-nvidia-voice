@@ -8,7 +8,7 @@ import { setImmediate } from 'node:timers/promises';
 import test from 'node:test';
 import { createRealtimeTranscriptionWebSocketSession } from 'openclaw/plugin-sdk/realtime-transcription-session';
 import { WebSocketServer } from 'ws';
-import plugin from '../src/index.mjs';
+import plugin, { createPlugin } from '../src/index.mjs';
 
 const token = 'synthetic-worker-token';
 const frame = Buffer.from([0x7f, 0xff]);
@@ -204,7 +204,7 @@ test('a warm worker that never acknowledges the session still hits the normal ha
   await worker.opened;
   t.mock.timers.tick(10_001);
 
-  await assert.rejects(connected, /Parakeet local worker connection timeout/);
+  await assert.rejects(connected, /Local dictation worker connection timeout/);
   assert.equal(worker.session.isConnected(), false);
 });
 
@@ -288,3 +288,36 @@ for (const tail of ['Last words', '']) {
     assert.deepEqual(worker.errors, []);
   });
 }
+
+// Exercise the feature handlers through their real SDK session actions.
+test('gateways sharing an installed runtime reuse it but never share routing backups', async () => {
+  const shared = { installed: true, setup: { running: false }, worker: { ready: false },
+    settings: { model: 'cached', providerBackup: { talkProvider: 'legacy-unscoped' } } };
+  let starts = 0;
+  function gateway() {
+    const rows = new Map(); const actions = new Map();
+    const feature = createPlugin({ managerFactory: () => ({
+      getStatus: async () => shared,
+      startWorker: async () => { starts++; shared.worker.ready = true; },
+      runSetup: () => assert.fail('A cached model must not run setup'),
+    }) });
+    feature.register({ id: feature.id,
+      runtime: { state: { openKeyedStore: () => ({ lookup: key => rows.get(key),
+        register: (key, value) => rows.set(key, value), delete: key => rows.delete(key) }) } },
+      registerService() {}, registerMediaUnderstandingProvider() {}, registerRealtimeTranscriptionProvider() {},
+      session: { controls: { registerSessionAction: op => actions.set(op.id, op.handler) } },
+    });
+    return async (op, payload = {}) => {
+      const response = await actions.get(op)({ payload });
+      assert.ok(response.ok, response.error); return JSON.parse(response.result.json);
+    };
+  }
+  const a = gateway(); const b = gateway();
+  await a('setup', { model: 'cached' }); await b('setup'); assert.equal(starts, 1);
+  const backup = { talkProvider: 'deepgram' };
+  await a('record_provider_backup', { backupJson: JSON.stringify(backup) });
+  assert.equal((await b('status')).settings.providerBackup, null);
+  await b('record_provider_backup', { backupJson: null });
+  assert.deepEqual((await a('status')).settings.providerBackup, backup);
+  assert.deepEqual(shared.settings.providerBackup, { talkProvider: 'legacy-unscoped' });
+});

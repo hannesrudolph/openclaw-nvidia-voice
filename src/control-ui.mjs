@@ -8,6 +8,7 @@ import {
   buildUpdateActiveModelPatch,
   getRoutingState as resolveRoutingState,
 } from './routing.mjs';
+import { prepareAndActivate } from './first-run.mjs';
 import './control-ui.css';
 
 function el(tag, text, className) {
@@ -95,7 +96,9 @@ function mountParakeetPage(container, initialContext) {
   let pollTimer = null;
   let bannerMsg = '';
   let bannerError = false;
-  let autoActivatePending = false;
+  let activating = false;
+  let configHash = null;
+  let refreshEpoch = 0;
 
   // Draft form state so edits survive background status refreshes.
   let draftModel = '';
@@ -158,23 +161,22 @@ function mountParakeetPage(container, initialContext) {
       context.host.request('config.get', {}),
       context.host.request('talk.catalog', {}).catch(() => null),
     ]);
-    gatewayConfig = cfgRes?.config ?? null;
-    talkCatalog = catalogRes?.transcription ?? null;
-    if (!gatewayConfig) throw new Error('Gateway did not provide its config. Refresh and retry.');
-    return { config: gatewayConfig, baseHash: cfgRes?.hash || cfgRes?.baseHash };
+    if (!cfgRes?.config) throw new Error('Gateway did not provide its config. Refresh and retry.');
+    return { config: cfgRes.config, baseHash: cfgRes.hash || cfgRes.baseHash, catalog: catalogRes?.transcription };
+  }
+
+  function displayGatewayConfig(snapshot) {
+    gatewayConfig = snapshot?.config ?? null;
+    configHash = snapshot?.baseHash ?? null;
+    talkCatalog = snapshot?.catalog ?? null;
   }
 
   async function refreshGatewayConfig() {
-    try {
-      await readGatewayConfig();
-    } catch {
-      gatewayConfig = null;
-      talkCatalog = null;
-    }
+    displayGatewayConfig(await readGatewayConfig().catch(() => null));
   }
 
   const PROVIDER_LABELS = {
-    'parakeet-local': 'Parakeet (Local · Beta)',
+    'parakeet-local': 'NVIDIA Voice (Unofficial Beta)',
     elevenlabs: 'ElevenLabs',
     openai: 'OpenAI',
     deepgram: 'Deepgram',
@@ -194,7 +196,7 @@ function mountParakeetPage(container, initialContext) {
     };
 
     if (state?.installed) {
-      add('parakeet-local', 'Parakeet (Local · Beta)');
+      add('parakeet-local', 'NVIDIA Voice (Unofficial Beta)');
     }
     for (const p of talkCatalog?.providers || []) {
       if (p?.configured) add(p.id, PROVIDER_LABELS[p.id] || p.label || p.id);
@@ -243,27 +245,12 @@ function mountParakeetPage(container, initialContext) {
   }
 
   async function switchTranscriptionProvider(targetProvider) {
-    if (!targetProvider || switchingProvider) return;
+    if (!targetProvider || switchingProvider || activating) return;
+    if (targetProvider === 'parakeet-local') return runDownloadOrActivate();
     switchingProvider = true;
     render();
     try {
       const targetLabel = PROVIDER_LABELS[targetProvider] || targetProvider;
-      if (targetProvider === 'parakeet-local') {
-        const { deferred } = await wireOpenClawToParakeet();
-        await refreshAll();
-        if (deferred) {
-          setTimeout(() => {
-            if (!disposed) refreshAll();
-          }, 3000);
-          setBanner(
-            `Saved dictation provider as ${targetLabel}. Applying as soon as active chat turns finish.`,
-            false,
-          );
-        } else {
-          setBanner(`Dictation provider switched to ${targetLabel}.`, false);
-        }
-        return;
-      }
       const { config, baseHash } = await readGatewayConfig();
       const { providerBackup } = state.settings;
       const plan = buildSwitchProviderPatch(targetProvider, config, providerBackup);
@@ -300,40 +287,43 @@ function mountParakeetPage(container, initialContext) {
     }
   }
 
-  async function wireOpenClawToParakeet() {
-    const { config, baseHash } = await readGatewayConfig();
-    const { model, providerBackup } = state.settings;
+  async function wireOpenClawToParakeet({ baseHash: consentHash, model, current }) {
+    const { config, baseHash, catalog } = await readGatewayConfig();
+    if (!current()) return;
+    if (baseHash !== consentHash) throw new Error('Gateway config changed. Review the current routing and click Use for dictation to confirm.');
+    const { providerBackup } = state.settings;
     if (config?.tools?.media?.models?.some((entry) => entry.provider === 'parakeet-local')) {
       const plan = buildUpdateActiveModelPatch(config, providerBackup, model, { activate: true });
       if (!plan) return { deferred: false };
       const res = await patchGatewayConfig(plan, baseHash);
-      await refreshGatewayConfig();
       return res;
     }
-    const backup = buildProviderBackup(config, talkCatalog);
+    const backup = buildProviderBackup(config, catalog);
     const res = await patchGatewayConfig(buildActivateParakeetPatch(config, model), baseHash);
     await settleProviderBackup(backup);
-    await refreshGatewayConfig();
     return res;
   }
 
   async function runDownloadOrActivate() {
+    if (activating || disposed || switchingProvider || state.setup.running) return;
+    activating = true;
+    refreshEpoch++;
+    const initial = state;
+    const baseHash = configHash;
+    setBanner(initial.installed ? (initial.worker.ready ? 'Activating local dictation…' : 'Starting the installed worker…') : 'Preparing the selected model and local runtime…');
     try {
-      if (state.installed && state.worker.ready) {
-        setBanner('Activating Parakeet Local Dictation…', false);
-        await wireOpenClawToParakeet();
-        await refreshAll();
-        setBanner('Parakeet Local Dictation is active.', false);
-        return;
-      }
-      autoActivatePending = true;
-      setBanner('Preparing the selected model and local runtime…', false);
-      state = await invoke('setup', { model: state.settings.model });
-      schedulePoll();
-      render();
+      const result = await prepareAndActivate({ initial, baseHash,
+        current: () => !disposed && context.host.connection?.canWrite !== false,
+        invoke, show(next) { state = next; render(); },
+        wait: () => new Promise(resolve => setTimeout(resolve, 1500)),
+        activate: wireOpenClawToParakeet,
+      });
+      if (!disposed) setBanner(result?.deferred ? 'Dictation routing saved. It will apply after active chat turns finish.' : result ? 'Local dictation is active.' : 'Activation stopped. Review the gateway before trying again.');
     } catch (err) {
-      autoActivatePending = false;
-      setBanner(err instanceof Error ? err.message : String(err), true);
+      if (!disposed) setBanner(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      activating = false;
+      if (!disposed) await refreshAll();
     }
   }
 
@@ -481,34 +471,21 @@ function mountParakeetPage(container, initialContext) {
   }
 
   async function refreshAll() {
+    if (disposed || activating) return;
+    const epoch = ++refreshEpoch;
     try {
-      const [nextState] = await Promise.all([invoke('status', {}), refreshGatewayConfig()]);
-      if (disposed) return;
+      const [nextState, snapshot] = await Promise.all([invoke('status', {}), readGatewayConfig().catch(() => null)]);
+      if (disposed || epoch !== refreshEpoch) return;
+      displayGatewayConfig(snapshot);
       state = nextState;
       if (!settingsDirty) {
         syncDraftFromState();
       }
-      if (autoActivatePending && !state.setup.running) {
-        if (!state.setup.error && state.worker.ready && state.installed) {
-          autoActivatePending = false;
-          try {
-            await wireOpenClawToParakeet();
-            setBanner('Parakeet Local Dictation is ready and active.', false);
-          } catch (err) {
-            setBanner(
-              `Model is ready, but activating dictation failed: ${err instanceof Error ? err.message : String(err)}`,
-              true,
-            );
-          }
-        } else if (state.setup.error) {
-          autoActivatePending = false;
-          setBanner(`Setup failed: ${state.setup.error}`, true);
-        }
-      }
       schedulePoll();
       render();
     } catch (err) {
-      if (!disposed) {
+      if (!disposed && epoch === refreshEpoch) {
+        schedulePoll();
         setBanner(err instanceof Error ? err.message : String(err), true);
       }
     }
@@ -520,7 +497,7 @@ function mountParakeetPage(container, initialContext) {
       pollTimer = null;
     }
     if (disposed) return;
-    if (state?.setup?.running || state?.worker?.loading || autoActivatePending) {
+    if (state?.setup?.running || state?.worker?.loading) {
       pollTimer = setTimeout(() => {
         refreshAll();
       }, 1500);
@@ -542,13 +519,13 @@ function mountParakeetPage(container, initialContext) {
         ? 'Active for dictation'
         : state.worker.ready
           ? 'Ready (using another provider)'
-          : 'Installed (worker stopped)';
+          : state.worker.loading ? 'Installed (worker loading)' : 'Installed (worker stopped)';
       heading.append(el('span', '', dotCls), el('h2', titleText));
       const runLabel = state.worker.ready
         ? state.worker.shared
           ? 'Running locally (shared)'
           : 'Running locally'
-        : 'Stopped';
+        : state.worker.loading ? 'Loading locally' : 'Stopped';
       const modelLabel = selectedCatalog?.label || state.settings.model;
       const diskLabel = state.cacheBytes > 0 ? ` · ${formatBytes(state.cacheBytes)} on disk` : '';
       const meta = el('p', `${modelLabel} · ${runLabel}${diskLabel}`, 'pk-muted');
@@ -566,19 +543,22 @@ function mountParakeetPage(container, initialContext) {
           if (p.id === current) opt.selected = true;
           select.append(opt);
         }
-        select.disabled = !canWrite || switchingProvider;
+        select.disabled = !canWrite || switchingProvider || activating;
         select.addEventListener('change', () => {
           switchTranscriptionProvider(select.value);
         });
         switcher.append(select);
         top.append(switcher);
-      } else if (!isActive) {
-        const activateBtn = btn('Use for dictation', runDownloadOrActivate, 'primary');
-        activateBtn.disabled = !canWrite;
+      }
+      if (!isActive) {
+        const activateBtn = btn(activating ? 'Activating…' : 'Use for dictation', runDownloadOrActivate, 'primary');
+        activateBtn.disabled = !canWrite || activating || switchingProvider;
         top.append(activateBtn);
       }
 
       card.append(top);
+      if (!isActive) card.append(el('p', 'Use for dictation sets this gateway’s chat microphone and batch audio routing to the installed model. No setup download is needed.', 'pk-muted'));
+      if (state.worker.error) card.append(el('div', state.worker.error, 'pk-banner pk-banner--err'));
       return card;
     }
 
@@ -610,7 +590,7 @@ function mountParakeetPage(container, initialContext) {
       impactTile('Compute', host.accelerator || 'Local compute', host.cpuModel || 'On-device'),
       impactTile('Privacy', '100% local', 'Audio never leaves this device'),
     );
-    setupCard.append(grid);
+    setupCard.append(grid, el('p', `Download & Activate changes this gateway’s chat microphone and batch audio routing to the selected local model${routing.activeProvider ? ` (current dictation provider: ${routing.activeProvider})` : ''}. Keep this page open to activate. If you leave during setup, return and choose Use for dictation once the model is ready.`, 'pk-muted'));
 
     const blockers = [];
     if (!host.supported) blockers.push(`Unsupported OS/architecture (${host.platform}/${host.arch})`);
@@ -625,12 +605,12 @@ function mountParakeetPage(container, initialContext) {
       setupCard.append(list);
     }
 
-    if (state.setup.running || autoActivatePending) {
+    if (state.setup.running) {
       const phases = [
         ['venv', 'Create isolated Python environment'],
-        ['packages', `Install ${host.accelerator || 'Parakeet'} runtime`],
+        ['packages', `Install ${host.accelerator || 'local'} runtime`],
         ['download', `Download ${selectedCatalog?.label || state.settings.model}`],
-        ['starting', 'Start local worker and activate dictation'],
+        ['starting', 'Start local worker'],
       ];
       const phaseOrder = ['venv', 'packages', 'download', 'starting', 'ready'];
       const curIdx = phaseOrder.indexOf(state.setup.phase);
@@ -645,7 +625,7 @@ function mountParakeetPage(container, initialContext) {
               : 'pk-step';
         list.append(el('li', `${idx < curIdx ? '✓ ' : ''}${label}`, cls));
       }
-      setupCard.append(list);
+      setupCard.append(list, el('p', state.setup.message, 'pk-muted'));
     }
 
     if (state.setup.error) {
@@ -654,11 +634,11 @@ function mountParakeetPage(container, initialContext) {
 
     const actions = el('div', undefined, 'pk-actions');
     const primaryBtn = btn(
-      state.setup.running ? 'Setting up…' : 'Download & Activate',
+      state.setup.running || activating ? 'Setting up…' : 'Download & Activate',
       runDownloadOrActivate,
       'primary',
     );
-    primaryBtn.disabled = !canWrite || settingsDirty || saving || state.setup.running || !host.readyToInstall;
+    primaryBtn.disabled = !canWrite || settingsDirty || saving || activating || state.setup.running || !host.readyToInstall;
     actions.append(primaryBtn);
     setupCard.append(actions);
     return setupCard;
@@ -909,7 +889,7 @@ function mountParakeetPage(container, initialContext) {
         btn(
           `Remove model (${formatBytes(state.cacheBytes)})`,
           async () => {
-            if (!globalThis.confirm(`Delete downloaded Parakeet model (${formatBytes(state.cacheBytes)})?`)) {
+            if (!globalThis.confirm(`Delete downloaded local model (${formatBytes(state.cacheBytes)})?`)) {
               return;
             }
             try {
@@ -957,12 +937,12 @@ function mountParakeetPage(container, initialContext) {
 
     const header = el('header', undefined, 'pk-header');
     header.append(
-      el('h1', 'Parakeet Local Dictation (Beta)'),
+      el('h1', 'NVIDIA Voice (Unofficial Beta)'),
       el(
         'p',
         state?.host?.accelerator
-          ? `Unofficial community beta · On-device speech-to-text for OpenClaw · ${state.host.accelerator}`
-          : 'Unofficial community beta · On-device speech-to-text for OpenClaw (macOS, Windows, Linux).',
+          ? `Independent community plugin. Not affiliated with or endorsed by NVIDIA. · ${state.host.accelerator}`
+          : 'Independent community plugin. Not affiliated with or endorsed by NVIDIA.',
         'pk-subtitle',
       ),
     );
@@ -982,15 +962,16 @@ function mountParakeetPage(container, initialContext) {
     const selectedCatalog =
       state.catalog.find((m) => m.id === state.settings.model);
 
-    root.append(renderStatusCard(routing, canWrite, selectedCatalog));
+    if (!configHash) root.append(el('div', 'Could not read this gateway’s config revision. Refresh before changing dictation routing.', 'pk-banner pk-banner--err'));
+    root.append(renderStatusCard(routing, canWrite && Boolean(configHash), selectedCatalog));
 
-    if (!state.setup.running && canWrite) root.append(renderSettingsCard(canWrite));
+    if (!activating && !state.setup.running && canWrite) root.append(renderSettingsCard(canWrite));
 
     const secondary = el('div', undefined, 'pk-secondary');
     if (state.installed) {
       secondary.append(renderTestDetails());
     }
-    secondary.append(renderMaintenanceDetails());
+    if (!activating) secondary.append(renderMaintenanceDetails());
     root.append(secondary);
   }
 
@@ -1022,12 +1003,12 @@ export default defineControlUiPlugin({
   activate(host) {
     const unregisterPage = host.ui.registerPage({
       id: 'parakeet',
-      label: 'Parakeet Dictation',
+      label: 'NVIDIA Voice (Unofficial Beta)',
       mount: mountParakeetPage,
     });
     const unregisterNav = host.ui.registerNavigation({
       id: 'parakeet',
-      label: 'Parakeet Dictation',
+      label: 'NVIDIA Voice (Unofficial Beta)',
       page: { id: 'parakeet' },
       icon: 'mic',
       order: 45,

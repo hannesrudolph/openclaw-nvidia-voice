@@ -651,7 +651,7 @@ export function createWorkerManager({ stateDir, pluginConfig = {}, onChange = ()
       const reg = forceShared ? readWorkerRegistry() : null;
       if (reg && reg.pid === workerPid && reg.token === workerToken &&
           isPidAlive(workerPid) && await probeEndpointHealth(reg.port, reg.token)) {
-        appendLog(`Stopping shared Parakeet worker (PID ${workerPid})…`);
+        appendLog(`Stopping shared dictation worker (PID ${workerPid})…`);
         try {
           process.kill(workerPid, 'SIGTERM');
         } catch (err) {
@@ -683,7 +683,7 @@ export function createWorkerManager({ stateDir, pluginConfig = {}, onChange = ()
     sharedWorker = false;
     workerReady = false;
     workerLoading = false;
-    appendLog('Stopping local Parakeet worker…');
+    appendLog('Stopping local dictation worker…');
     await new Promise((resolve) => {
       let settled = false;
       const done = () => {
@@ -751,7 +751,7 @@ export function createWorkerManager({ stateDir, pluginConfig = {}, onChange = ()
         PARAKEET_MAX_QUEUE: String(maxQueue),
       });
 
-      appendLog(`Starting Parakeet worker (${backendPlan.backend}) for ${resolvedModel}…`);
+      appendLog(`Starting dictation worker (${backendPlan.backend}) for ${resolvedModel}…`);
       const proc = spawn(runtimeFor().python, [WORKER_SCRIPT], {
         env,
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -836,7 +836,7 @@ export function createWorkerManager({ stateDir, pluginConfig = {}, onChange = ()
       const deadline = Date.now() + 180_000;
       while (Date.now() < deadline) {
         if (!sharedWorker && (!child || child.exitCode !== null)) {
-          throw new Error(workerError || 'Parakeet worker stopped while loading model');
+          throw new Error(workerError || 'Dictation worker stopped while loading model');
         }
         const health = await fetchWorkerHealth();
         if (health?.ready) {
@@ -847,7 +847,7 @@ export function createWorkerManager({ stateDir, pluginConfig = {}, onChange = ()
         }
         await new Promise((r) => setTimeout(r, 400));
       }
-      throw new Error('Timed out waiting for Parakeet model to finish loading');
+      throw new Error('Timed out waiting for the dictation model to finish loading');
     }
   }
 
@@ -1025,7 +1025,7 @@ export function createWorkerManager({ stateDir, pluginConfig = {}, onChange = ()
         setupState = {
           ...setupState,
           phase: 'starting',
-          message: 'Starting resident Parakeet worker…',
+          message: 'Starting resident dictation worker…',
         };
         notify('setup_progress');
 
@@ -1094,7 +1094,7 @@ export function createWorkerManager({ stateDir, pluginConfig = {}, onChange = ()
         await startWorker({ waitForReady: true });
       } else {
         throw new Error(
-          'Local Parakeet worker is not running. Open NVIDIA Parakeet in Control UI to set up or start it (no cloud fallback used).',
+          'Local dictation worker is not running. Open NVIDIA Voice (Unofficial Beta) in Control UI to set up or start it (no cloud fallback used).',
         );
       }
     }
@@ -1114,7 +1114,7 @@ export function createWorkerManager({ stateDir, pluginConfig = {}, onChange = ()
     });
     const payload = res.json || {};
     if (!res.ok) {
-      throw new Error(payload.error || `Local Parakeet worker error (HTTP ${res.status})`);
+      throw new Error(payload.error || `Local dictation worker error (HTTP ${res.status})`);
     }
     return {
       text: typeof payload.text === 'string' ? payload.text : '',

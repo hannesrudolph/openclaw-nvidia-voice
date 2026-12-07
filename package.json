@@ -1,13 +1,13 @@
 {
-  "name": "@hannesrudolph/openclaw-parakeet",
-  "version": "1.0.0-beta.3",
+  "name": "@hannesrudolph/openclaw-nvidia-voice",
+  "version": "1.0.0-beta.4",
   "private": false,
   "type": "module",
   "license": "MIT",
-  "description": "Unofficial community beta for local Parakeet dictation on macOS, Windows and Linux, with optional Nemotron Unified and 3.5 ASR models on Apple Silicon.",
+  "description": "Local speech-to-text. After install on an eligible gateway: Pages → NVIDIA Voice (Unofficial Beta) → Download & Activate. Independent community plugin; not affiliated with NVIDIA.",
   "repository": {
     "type": "git",
-    "url": "https://github.com/hannesrudolph/openclaw-parakeet.git"
+    "url": "https://github.com/hannesrudolph/openclaw-nvidia-voice.git"
   },
   "engines": {
     "node": ">=24"
@@ -56,5 +56,9 @@
     "openclaw": {
       "optional": true
     }
+  },
+  "homepage": "https://github.com/hannesrudolph/openclaw-nvidia-voice",
+  "bugs": {
+    "url": "https://github.com/hannesrudolph/openclaw-nvidia-voice/issues"
   }
 }

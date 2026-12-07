@@ -10,7 +10,7 @@ export function checkDictation(call) {
   }
   const { transcription } = call(['gateway', 'call', 'talk.catalog', '--json']);
   if (transcription?.activeProvider !== 'parakeet-local' || transcription.ready !== true) {
-    throw new Error(`Dictation is not ready with Parakeet (selected: ${transcription?.activeProvider ?? 'none'}).`);
+    throw new Error(`Dictation is not ready with NVIDIA Voice (selected: ${transcription?.activeProvider ?? 'none'}).`);
   }
 }
 
@@ -18,7 +18,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     const profile = process.argv[2];
     checkDictation(args => JSON.parse(execFileSync('openclaw', [...(profile ? ['--profile', profile] : []), ...args], { encoding: 'utf8', timeout: 30000 })));
-    console.log('Gateway loaded Parakeet and reports local dictation ready.');
+    console.log('Gateway loaded NVIDIA Voice and reports local dictation ready.');
   } catch (err) {
     console.error(err.message);
     process.exitCode = 1;
