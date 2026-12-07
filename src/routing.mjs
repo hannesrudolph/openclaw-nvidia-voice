@@ -53,7 +53,7 @@ function ownedLocalIndex(models, backup) {
   if (typeof model !== 'string' || !model || !sameConfigValue(models[index], localAudioRow(model)) ||
       models.some((entry, i) => i !== index && entry.provider === 'parakeet-local') ||
       (Array.isArray(backup?.mediaModels) && backup.mediaModels.some((entry) => entry.provider === 'parakeet-local'))) {
-    throw new Error('Review your batch audio models before changing the Parakeet route.');
+    throw new Error('Review your batch audio models before changing the local dictation route.');
   }
   return index;
 }
@@ -109,7 +109,7 @@ export function buildUpdateActiveModelPatch(gatewayConfig, backup, nextModel, { 
   const owned = ownedLocalIndex(models, backup);
   if (owned < 0 || models.some((entry, index) => index !== owned &&
       (!Array.isArray(entry.capabilities) || entry.capabilities.includes('audio')))) {
-    throw new Error('Review your batch audio models before changing the active Parakeet model.');
+    throw new Error('Review your batch audio models before changing the active dictation model.');
   }
 
   const patch = {};

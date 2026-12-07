@@ -204,7 +204,7 @@ test('a warm worker that never acknowledges the session still hits the normal ha
   await worker.opened;
   t.mock.timers.tick(10_001);
 
-  await assert.rejects(connected, /Parakeet local worker connection timeout/);
+  await assert.rejects(connected, /Local dictation worker connection timeout/);
   assert.equal(worker.session.isConnected(), false);
 });
 

@@ -6,6 +6,21 @@ import { setImmediate } from 'node:timers/promises';
 // Mount the shipped page with a small DOM and the real bundled SDK client.
 const manifest = JSON.parse(fs.readFileSync(new URL('../openclaw.plugin.json', import.meta.url)));
 const { default: plugin } = await import(new URL(`../${manifest.controlUi.entry}`, import.meta.url));
+test('new listing retains existing plugin, page, and transcription provider identities', () => {
+  const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url)));
+  assert.equal(pkg.name, '@hannesrudolph/openclaw-nvidia-voice');
+  assert.equal(manifest.name, 'NVIDIA Voice (Unofficial Beta)');
+  assert.equal(manifest.version, pkg.version);
+  assert.equal(manifest.id, 'openclaw-parakeet');
+  assert.deepEqual(manifest.contracts.realtimeTranscriptionProviders, ['parakeet-local']);
+  assert.deepEqual(manifest.contracts.mediaUnderstandingProviders, ['parakeet-local']);
+  let page, nav;
+  plugin.activate({ ui: { registerPage(p) { page = p; }, registerNavigation(n) { nav = n; } } });
+  assert.equal(page.id, 'parakeet');
+  assert.equal(nav.page.id, page.id);
+  assert.equal(page.label, manifest.name);
+  assert.equal(nav.label, manifest.name);
+});
 class Element {
   children = [];
   events = {};

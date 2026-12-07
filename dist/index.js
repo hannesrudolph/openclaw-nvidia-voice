@@ -60,7 +60,7 @@ var contract = defineFeatureContract({
     },
     setup: {
       kind: "action",
-      description: "Download and configure isolated Parakeet MLX runtime and start the loopback worker",
+      description: "Download and configure isolated local dictation runtime and start the loopback worker",
       input: Type.Object(
         {
           model: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
@@ -72,7 +72,7 @@ var contract = defineFeatureContract({
     },
     worker_control: {
       kind: "action",
-      description: "Start, stop, or restart the resident loopback Parakeet worker",
+      description: "Start, stop, or restart the resident loopback dictation worker",
       input: Type.Object(
         {
           action: Type.Union([
@@ -101,7 +101,7 @@ var contract = defineFeatureContract({
     },
     delete_cache: {
       kind: "action",
-      description: "Stop worker if running and remove downloaded Parakeet model cache",
+      description: "Stop worker if running and remove downloaded local model cache",
       input: Type.Object({}, { additionalProperties: false }),
       output: JsonResult
     },
@@ -133,7 +133,7 @@ var contract = defineFeatureContract({
     },
     test_transcribe: {
       kind: "action",
-      description: "Transcribe an uploaded mic test clip through the local Parakeet worker",
+      description: "Transcribe an uploaded mic test clip through the local dictation worker",
       input: Type.Object(
         {
           uploadId: Type.String({ minLength: 4, maxLength: 64 })
@@ -948,7 +948,7 @@ function createWorkerManager({ stateDir, pluginConfig = {}, onChange = () => {
       if (forceShared && !workerPid) await attachSharedWorkerIfHealthy(settings.model);
       const reg = forceShared ? readWorkerRegistry() : null;
       if (reg && reg.pid === workerPid && reg.token === workerToken && isPidAlive(workerPid) && await probeEndpointHealth(reg.port, reg.token)) {
-        appendLog(`Stopping shared Parakeet worker (PID ${workerPid})\u2026`);
+        appendLog(`Stopping shared dictation worker (PID ${workerPid})\u2026`);
         try {
           process.kill(workerPid, "SIGTERM");
         } catch (err) {
@@ -979,7 +979,7 @@ function createWorkerManager({ stateDir, pluginConfig = {}, onChange = () => {
     sharedWorker = false;
     workerReady = false;
     workerLoading = false;
-    appendLog("Stopping local Parakeet worker\u2026");
+    appendLog("Stopping local dictation worker\u2026");
     await new Promise((resolve) => {
       let settled = false;
       const done = () => {
@@ -1041,7 +1041,7 @@ function createWorkerManager({ stateDir, pluginConfig = {}, onChange = () => {
         PARAKEET_MODEL: resolvedModel,
         PARAKEET_MAX_QUEUE: String(maxQueue)
       });
-      appendLog(`Starting Parakeet worker (${backendPlan.backend}) for ${resolvedModel}\u2026`);
+      appendLog(`Starting dictation worker (${backendPlan.backend}) for ${resolvedModel}\u2026`);
       const proc = spawn(runtimeFor().python, [WORKER_SCRIPT], {
         env,
         stdio: ["ignore", "pipe", "pipe"]
@@ -1122,7 +1122,7 @@ function createWorkerManager({ stateDir, pluginConfig = {}, onChange = () => {
       const deadline = Date.now() + 18e4;
       while (Date.now() < deadline) {
         if (!sharedWorker && (!child || child.exitCode !== null)) {
-          throw new Error(workerError || "Parakeet worker stopped while loading model");
+          throw new Error(workerError || "Dictation worker stopped while loading model");
         }
         const health = await fetchWorkerHealth();
         if (health?.ready) {
@@ -1133,7 +1133,7 @@ function createWorkerManager({ stateDir, pluginConfig = {}, onChange = () => {
         }
         await new Promise((r) => setTimeout(r, 400));
       }
-      throw new Error("Timed out waiting for Parakeet model to finish loading");
+      throw new Error("Timed out waiting for the dictation model to finish loading");
     }
   }
   async function restartWorker({ forceShared = true } = {}) {
@@ -1293,7 +1293,7 @@ function createWorkerManager({ stateDir, pluginConfig = {}, onChange = () => {
         setupState = {
           ...setupState,
           phase: "starting",
-          message: "Starting resident Parakeet worker\u2026"
+          message: "Starting resident dictation worker\u2026"
         };
         notify("setup_progress");
         if (marker) fs2.writeFileSync(marker, NEMOTRON_PACKAGE + "\n", { mode: 384 });
@@ -1358,7 +1358,7 @@ function createWorkerManager({ stateDir, pluginConfig = {}, onChange = () => {
         await startWorker({ waitForReady: true });
       } else {
         throw new Error(
-          "Local Parakeet worker is not running. Open NVIDIA Parakeet in Control UI to set up or start it (no cloud fallback used)."
+          "Local dictation worker is not running. Open NVIDIA Voice (Unofficial Beta) in Control UI to set up or start it (no cloud fallback used)."
         );
       }
     }
@@ -1378,7 +1378,7 @@ function createWorkerManager({ stateDir, pluginConfig = {}, onChange = () => {
     });
     const payload = res.json || {};
     if (!res.ok) {
-      throw new Error(payload.error || `Local Parakeet worker error (HTTP ${res.status})`);
+      throw new Error(payload.error || `Local dictation worker error (HTTP ${res.status})`);
     }
     return {
       text: typeof payload.text === "string" ? payload.text : "",
@@ -1473,8 +1473,8 @@ function applySettingsPostProcess(rawText, settings) {
 function createPlugin({ managerFactory } = {}) {
   const feature = defineFeaturePlugin({
     contract,
-    name: "Parakeet Local Dictation (Beta)",
-    description: "Unofficial community beta for local Parakeet dictation on macOS, Windows and Linux, with optional Nemotron Unified and 3.5 ASR models on Apple Silicon.",
+    name: "NVIDIA Voice (Unofficial Beta)",
+    description: "Local speech-to-text. After install on an eligible gateway: Pages \u2192 NVIDIA Voice (Unofficial Beta) \u2192 Download & Activate. Independent community plugin; not affiliated with NVIDIA.",
     setup(api, events) {
       const pluginConfig = api.pluginConfig || {};
       const stateDir = resolveStateDir(pluginConfig);
@@ -1530,7 +1530,7 @@ function createPlugin({ managerFactory } = {}) {
       });
       api.registerRealtimeTranscriptionProvider(({ createRealtimeTranscriptionWebSocketSession }) => ({
         id: "parakeet-local",
-        label: "Parakeet (Local \xB7 Beta)",
+        label: "NVIDIA Voice (Unofficial Beta)",
         aliases: ["parakeet", "local-dictation"],
         defaultModel: DEFAULT_MODEL,
         isConfigured: () => Boolean(manager.getRealtimeEndpoint()),
@@ -1550,7 +1550,7 @@ function createPlugin({ managerFactory } = {}) {
             const endpoint = await manager.ensureRealtimeEndpoint(options);
             if (!endpoint) {
               throw new Error(
-                "Parakeet Local Dictation is not set up yet. Open the Parakeet Dictation plugin page and click Download & Activate."
+                "Local dictation is not set up yet. Open NVIDIA Voice (Unofficial Beta) under Pages and click Download & Activate."
               );
             }
             return endpoint;
@@ -1568,8 +1568,8 @@ function createPlugin({ managerFactory } = {}) {
               const endpoint = manager.getRealtimeEndpoint() || await manager.ensureRealtimeEndpoint();
               return endpoint ? endpoint.headers : {};
             },
-            connectTimeoutMessage: "Parakeet local worker connection timeout",
-            reconnectLimitMessage: "Parakeet local worker reconnect limit reached",
+            connectTimeoutMessage: "Local dictation worker connection timeout",
+            reconnectLimitMessage: "Local dictation worker reconnect limit reached",
             sendAudio: (audio, transport) => {
               transport.sendJson({
                 message_type: "input_audio_chunk",
@@ -1591,7 +1591,7 @@ function createPlugin({ managerFactory } = {}) {
             onMessage: (event, transport) => {
               if (event.message_type === "session_started") {
                 if (event.stop_ack !== true) {
-                  transport.failConnect(new Error("The local dictation worker is out of date. Restart the worker in Parakeet Dictation."));
+                  transport.failConnect(new Error("The local dictation worker is out of date. Restart the worker in NVIDIA Voice (Unofficial Beta)."));
                   return;
                 }
                 closing = false;
@@ -1599,7 +1599,7 @@ function createPlugin({ managerFactory } = {}) {
                 return;
               }
               if (event.message_type === "error" || typeof event.error === "string") {
-                const err = new Error(event.error || "Parakeet local realtime error");
+                const err = new Error(event.error || "Local dictation realtime error");
                 if (!transport.isReady()) {
                   transport.failConnect(err);
                 } else {

@@ -1,47 +1,59 @@
-# Parakeet Local Dictation for OpenClaw
+# NVIDIA Voice (Unofficial Beta)
 
-[Open Parakeet Dictation setup](/plugin?plugin=openclaw-parakeet&id=parakeet) (installed Control UI listing, gateway at the site root).
+[Open NVIDIA Voice setup](/plugin?plugin=openclaw-parakeet&id=parakeet) (installed Control UI, gateway at the site root).
 
-**After install: Pages → Parakeet Dictation → Download & Activate.** Use this menu path on gateways with a URL prefix, or when reading on GitHub or ClawHub. The listing’s **Settings** button opens advanced configuration, not setup.
+**After installing the plugin:** open **Pages → NVIDIA Voice (Unofficial Beta)** and choose **Download & Activate**. On gateways with a URL prefix, use that menu rather than the link above. The listing’s **Settings** button is for advanced configuration, not setup.
 
-> **Unofficial Community Beta (`v1.0.0-beta.3`)**
-> This is an independent community-maintained beta plugin for running open-weight **Parakeet** speech-to-text models (released under [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/legalcode.en) by NVIDIA) locally in OpenClaw. It is **not** an official NVIDIA product and is not affiliated with, endorsed by, or sponsored by NVIDIA Corporation.
-
-Plug-and-play local **Parakeet** speech-to-text dictation for OpenClaw on **macOS, Windows, and Linux** (Apple Silicon MLX, CUDA GPUs, and CPU) — with zero cloud audio.
+> **Independent community plugin, not an NVIDIA product.** This beta is not affiliated with, endorsed by, or sponsored by NVIDIA Corporation. The icon is original community artwork. NVIDIA released the underlying Parakeet and Nemotron speech models; the plugin runs them locally in OpenClaw.
 
 ## Install
 
 ### From ClawHub (recommended)
 
 ```bash
-openclaw plugins install @hannesrudolph/openclaw-parakeet
+openclaw plugins install clawhub:@hannesrudolph/openclaw-nvidia-voice@1.0.0-beta.4
 ```
 
 ### From GitHub
 
+Review the source before using this alternative. On current OpenClaw versions `--force` confirms a non-ClawHub source and allows an existing installation to be replaced.
+
 ```bash
-openclaw plugins install git:https://github.com/hannesrudolph/openclaw-parakeet
+openclaw plugins install git:https://github.com/hannesrudolph/openclaw-nvidia-voice@v1.0.0-beta.4 --force
 ```
 
-Keep the setup page open: once the worker is ready, that click selects Parakeet for this gateway’s chat microphone and batch audio. If you leave during the download, setup continues without changing routing; return and choose **Use for dictation**. A gateway with the selected model and runtime already installed can use that button without repeating setup. If the gateway configuration changes in the meantime, review the new routing before activating.
+On a supported gateway with enough RAM and disk, network access for downloads, and permission to change configuration, **Download & Activate** is the single setup action. Keep the setup page open: once the worker is ready, that click selects the local model for this gateway’s chat microphone and batch audio. If you leave during the download, setup continues without changing routing; return and choose **Use for dictation**. A gateway with the selected model and runtime already installed can use that button without repeating setup. If the gateway configuration changes in the meantime, review the new routing before activating. Installation and any browser microphone permission prompt are separate. In a chat, click **Dictation**, speak, then **Stop and keep text** to leave the transcript as an unsent draft.
+
+## Moving from Parakeet Local Dictation
+
+This is a package rename, not a second provider. Existing bookmarks (`/plugin?plugin=openclaw-parakeet&id=parakeet`), runtime ID `openclaw-parakeet`, and provider ID `parakeet-local` are unchanged. Keep `~/.openclaw-local-dictation` (or your configured `stateDir`), settings, model cache, and Python environments in place. Do not choose **Remove model**. A previously installed model and matching runtime do not need to be downloaded again.
+
+If you already have `@hannesrudolph/openclaw-parakeet`, **replace it; don’t install two copies or uninstall the old ID afterward**. For an ordinary managed install, back up the profile configuration and note the current model, microphone provider and batch routing. Once the new ClawHub listing is available, run these commands with the CLI for that gateway (add `--profile <name>` before `plugins` for a named profile):
+
+```sh
+openclaw plugins install 'clawhub:@hannesrudolph/openclaw-nvidia-voice@1.0.0-beta.4' --force --no-enable
+openclaw plugins inspect openclaw-parakeet --json
+```
+
+`--force` replaces the installed package; `--no-enable` preserves its existing enablement and allow/deny policy. Check the new package name, version and source, with only one active copy under the original ID. If an old checkout is registered in `plugins.load.paths`, remove only that reference when switching sources; don’t delete the checkout or its data. Follow the CLI’s reload instructions and confirm the model and both routes are unchanged. A generic **Update** follows the old source and does not switch listings. If several gateways share the same worker, finish recordings and migrate one gateway at a time.
 
 ## If dictation stops after an OpenClaw upgrade
 
 From the plugin directory, run `npm run check:dictation -- <profile>` (omit the profile for the default). This checks the **running Gateway**, not just the installed files. It does not record audio or change settings.
 
-If the Gateway reports `missing-openclaw-peer-link`, the plugin could not load against the current host SDK. Repair the plugin installation with the CLI for that Gateway and reload Parakeet; do not remove its peer dependency or switch to a cloud transcription provider. The worker, model cache, and microphone permission are separate from this error. Repeat the readiness check after repair.
+If the Gateway reports `missing-openclaw-peer-link`, the plugin could not load against the current host SDK. Repair the plugin installation with the CLI for that Gateway and reload NVIDIA Voice; do not remove its peer dependency or switch to a cloud transcription provider. The worker, model cache, and microphone permission are separate from this error. Repeat the readiness check after repair.
 
 ## What this plugin does
 
-1. **Zero-prerequisite 1-click setup.** No Homebrew, system Python, `uv`, or `ffmpeg` required. On first run, the plugin checks hardware, RAM, and free disk space, discloses the footprint upfront, downloads Astral's standalone `uv` binary into its isolated state folder (`~/.openclaw-local-dictation`), creates a private Python 3.12 environment, installs the matching backend and bundled `ffmpeg`, downloads the selected open-weight model, and activates dictation.
+1. **Isolated runtime setup.** No Homebrew, system Python, `uv`, or `ffmpeg` required. On first run, the plugin checks hardware, RAM, and free disk space, discloses the footprint upfront, downloads Astral's standalone `uv` binary into its isolated state folder (`~/.openclaw-local-dictation`), creates a private Python 3.12 environment, installs the matching backend and bundled `ffmpeg`, downloads the selected open-weight model, and activates dictation.
 2. **Non-blocking realtime streaming & mid-stream commits.** Supports multi-minute dictation with automatic pause-based utterance commits and Stop finalization.
 3. **Shared across OpenClaw gateways.** Multiple gateways on the same machine share one model download on disk and attach to a single resident local worker in RAM. Routing and new provider backups are gateway-specific. Older backups in shared `settings.json` are preserved but not automatically restored because their originating gateway is unknown.
 4. **Power-user local model paths.** Pick **Custom local path…** under Dictation Settings to point directly at a local Parakeet model directory on disk without re-downloading.
-5. **100% local privacy.** All speech stays on your device and never falls back silently to cloud STT. Switch between Parakeet and any other configured transcription provider directly from the plugin page.
+5. **Local transcription.** With this provider selected, the gateway transcribes audio locally and does not fall back silently to cloud STT. A remote browser still sends microphone audio to your gateway. Switch between the local worker and any other configured transcription provider directly from the plugin page.
 
 ## Optional: Nemotron ASR models on Apple Silicon
 
-Parakeet v3 remains the default. To try Nemotron on an Apple Silicon Mac (macOS 14+ for the MLX wheels), open **Parakeet Dictation → Dictation Settings**, select **Nemotron Labs Unified ASR 0.6B (8-bit · 25 languages)** and **Save changes**. Then click **Download & Activate**. This also works on an existing install: setup adds a separate `venv-nemotron` environment under the plugin’s state directory, leaving the original `venv` and cached Parakeet weights intact. To switch back, select Parakeet and save. Changing models stops the shared worker, so finish any active recording first.
+Parakeet v3 remains the default. To try Nemotron on an Apple Silicon Mac (macOS 14+ for the MLX wheels), open **NVIDIA Voice (Unofficial Beta) → Dictation Settings**, select **Nemotron Labs Unified ASR 0.6B (8-bit · 25 languages)** and **Save changes**. Then click **Download & Activate**. This also works on an existing install: setup adds a separate `venv-nemotron` environment under the plugin’s state directory, leaving the original `venv` and cached Parakeet weights intact. To switch back, select Parakeet and save. Changing models stops the shared worker, so finish any active recording first.
 
 The same Apple Silicon selector also offers [Nemotron 3.5 ASR Streaming 0.6B (8-bit)](https://huggingface.co/mlx-community/nemotron-3.5-asr-streaming-0.6b-8bit), a separate NVIDIA checkpoint covering 40 language locales (756 MB of weights, [NVIDIA Open Model License](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/)). Both options use the same isolated runtime. Live dictation currently transcribes buffered segments; it does not expose the model’s native streaming latency.
 
@@ -83,7 +95,7 @@ uv run --isolated --python 3.12 --with numpy --with aiohttp --with imageio-ffmpe
 
 ## Beta Notes & Feedback
 
-This plugin is in **public beta for 1.0.0**. Please report issues or hardware/platform feedback on [GitHub Issues](https://github.com/hannesrudolph/openclaw-parakeet/issues).
+This release is **1.0.0-beta.4**. Please report issues or hardware/platform feedback on [GitHub Issues](https://github.com/hannesrudolph/openclaw-nvidia-voice/issues).
 
 ## License & Attribution
 

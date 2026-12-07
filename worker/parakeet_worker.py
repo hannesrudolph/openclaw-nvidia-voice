@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Resident loopback Parakeet MLX transcription worker for OpenClaw Local Dictation.
+Resident loopback transcription worker for NVIDIA Voice (Unofficial Beta).
 
 Endpoints (all require Authorization: Bearer <PARAKEET_WORKER_TOKEN>):
   GET  /health      -> readiness, model id, queue depth, uptime
@@ -245,7 +245,7 @@ class WorkerState:
 
     def transcribe_file_sync(self, audio_path: Path) -> str:
         if self.model is None:
-            raise RuntimeError(self.load_error or "Parakeet model is not loaded yet")
+            raise RuntimeError(self.load_error or "Dictation model is not loaded yet")
         if self.is_nemotron:
             # Both call sites supply normalized mono 16 kHz, PCM16 WAV. The
             # model card specifies a minimum 80 ms; a tiny final tail is empty.
@@ -270,7 +270,7 @@ class WorkerState:
             return ""
         if self.backend != "mlx":
             if self.model is None:
-                raise RuntimeError(self.load_error or "Parakeet model is not loaded yet")
+                raise RuntimeError(self.load_error or "Dictation model is not loaded yet")
             result = self.model.recognize(samples_16k, sample_rate=16000)
             if isinstance(result, str):
                 return result.strip()
@@ -318,7 +318,7 @@ async def handle_transcribe(request: web.Request) -> web.Response:
 
     if state.model is None:
         return web.json_response(
-            {"error": state.load_error or "Parakeet model is still loading"},
+            {"error": state.load_error or "Dictation model is still loading"},
             status=503,
         )
 
@@ -440,7 +440,7 @@ async def handle_realtime(request: web.Request) -> web.WebSocketResponse:
             ws,
             {
                 "message_type": "error",
-                "error": state.load_error or "Parakeet model is still loading",
+                "error": state.load_error or "Dictation model is still loading",
             },
         )
         await ws.close()

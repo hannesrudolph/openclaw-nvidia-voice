@@ -1,8 +1,8 @@
 {
   "id": "openclaw-parakeet",
-  "name": "Parakeet Local Dictation (Beta)",
-  "description": "Local speech-to-text for OpenClaw. After install: Pages → Parakeet Dictation → Download & Activate. Unofficial community beta for macOS, Windows and Linux.",
-  "version": "1.0.0-beta.3",
+  "name": "NVIDIA Voice (Unofficial Beta)",
+  "description": "Local speech-to-text. After install on an eligible gateway: Pages → NVIDIA Voice (Unofficial Beta) → Download & Activate. Independent community plugin; not affiliated with NVIDIA.",
+  "version": "1.0.0-beta.4",
   "categories": [
     "voice"
   ],
@@ -50,7 +50,7 @@
     },
     "autoStart": {
       "label": "Start local worker automatically when installed",
-      "help": "First-time setup: Pages → Parakeet Dictation → Download & Activate. This switch only starts an already installed worker."
+      "help": "First-time setup: Pages → NVIDIA Voice (Unofficial Beta) → Download & Activate. This switch only starts an already installed worker."
     },
     "stateDir": {
       "label": "Local data directory",
@@ -58,9 +58,9 @@
     }
   },
   "controlUi": {
-    "entry": "dist/control-ui/97bbba57623aae4387553101c9d52ea3f7832afb2691ff4482685da226c60dff/index.js",
+    "entry": "dist/control-ui/1246646e087d8a6eeac2b205659ef13f924fde5049b136f21ec4566332fbb9e3/index.js",
     "styles": [
-      "dist/control-ui/97bbba57623aae4387553101c9d52ea3f7832afb2691ff4482685da226c60dff/index.css"
+      "dist/control-ui/1246646e087d8a6eeac2b205659ef13f924fde5049b136f21ec4566332fbb9e3/index.css"
     ]
   },
   "mediaUnderstandingProviderMetadata": {

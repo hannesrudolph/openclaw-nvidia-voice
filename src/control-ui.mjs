@@ -176,7 +176,7 @@ function mountParakeetPage(container, initialContext) {
   }
 
   const PROVIDER_LABELS = {
-    'parakeet-local': 'Parakeet (Local · Beta)',
+    'parakeet-local': 'NVIDIA Voice (Unofficial Beta)',
     elevenlabs: 'ElevenLabs',
     openai: 'OpenAI',
     deepgram: 'Deepgram',
@@ -196,7 +196,7 @@ function mountParakeetPage(container, initialContext) {
     };
 
     if (state?.installed) {
-      add('parakeet-local', 'Parakeet (Local · Beta)');
+      add('parakeet-local', 'NVIDIA Voice (Unofficial Beta)');
     }
     for (const p of talkCatalog?.providers || []) {
       if (p?.configured) add(p.id, PROVIDER_LABELS[p.id] || p.label || p.id);
@@ -318,7 +318,7 @@ function mountParakeetPage(container, initialContext) {
         wait: () => new Promise(resolve => setTimeout(resolve, 1500)),
         activate: wireOpenClawToParakeet,
       });
-      if (!disposed) setBanner(result?.deferred ? 'Dictation routing saved. It will apply after active chat turns finish.' : result ? 'Parakeet Local Dictation is active.' : 'Activation stopped. Review the gateway before trying again.');
+      if (!disposed) setBanner(result?.deferred ? 'Dictation routing saved. It will apply after active chat turns finish.' : result ? 'Local dictation is active.' : 'Activation stopped. Review the gateway before trying again.');
     } catch (err) {
       if (!disposed) setBanner(err instanceof Error ? err.message : String(err), true);
     } finally {
@@ -590,7 +590,7 @@ function mountParakeetPage(container, initialContext) {
       impactTile('Compute', host.accelerator || 'Local compute', host.cpuModel || 'On-device'),
       impactTile('Privacy', '100% local', 'Audio never leaves this device'),
     );
-    setupCard.append(grid, el('p', `Download & Activate changes this gateway’s chat microphone and batch audio routing to Parakeet${routing.activeProvider ? ` (current dictation provider: ${routing.activeProvider})` : ''}. Keep this page open to activate. If you leave during setup, return and choose Use for dictation once the model is ready.`, 'pk-muted'));
+    setupCard.append(grid, el('p', `Download & Activate changes this gateway’s chat microphone and batch audio routing to the selected local model${routing.activeProvider ? ` (current dictation provider: ${routing.activeProvider})` : ''}. Keep this page open to activate. If you leave during setup, return and choose Use for dictation once the model is ready.`, 'pk-muted'));
 
     const blockers = [];
     if (!host.supported) blockers.push(`Unsupported OS/architecture (${host.platform}/${host.arch})`);
@@ -608,7 +608,7 @@ function mountParakeetPage(container, initialContext) {
     if (state.setup.running) {
       const phases = [
         ['venv', 'Create isolated Python environment'],
-        ['packages', `Install ${host.accelerator || 'Parakeet'} runtime`],
+        ['packages', `Install ${host.accelerator || 'local'} runtime`],
         ['download', `Download ${selectedCatalog?.label || state.settings.model}`],
         ['starting', 'Start local worker'],
       ];
@@ -889,7 +889,7 @@ function mountParakeetPage(container, initialContext) {
         btn(
           `Remove model (${formatBytes(state.cacheBytes)})`,
           async () => {
-            if (!globalThis.confirm(`Delete downloaded Parakeet model (${formatBytes(state.cacheBytes)})?`)) {
+            if (!globalThis.confirm(`Delete downloaded local model (${formatBytes(state.cacheBytes)})?`)) {
               return;
             }
             try {
@@ -937,12 +937,12 @@ function mountParakeetPage(container, initialContext) {
 
     const header = el('header', undefined, 'pk-header');
     header.append(
-      el('h1', 'Parakeet Local Dictation (Beta)'),
+      el('h1', 'NVIDIA Voice (Unofficial Beta)'),
       el(
         'p',
         state?.host?.accelerator
-          ? `Unofficial community beta · On-device speech-to-text for OpenClaw · ${state.host.accelerator}`
-          : 'Unofficial community beta · On-device speech-to-text for OpenClaw (macOS, Windows, Linux).',
+          ? `Independent community plugin. Not affiliated with or endorsed by NVIDIA. · ${state.host.accelerator}`
+          : 'Independent community plugin. Not affiliated with or endorsed by NVIDIA.',
         'pk-subtitle',
       ),
     );
@@ -1003,12 +1003,12 @@ export default defineControlUiPlugin({
   activate(host) {
     const unregisterPage = host.ui.registerPage({
       id: 'parakeet',
-      label: 'Parakeet Dictation',
+      label: 'NVIDIA Voice (Unofficial Beta)',
       mount: mountParakeetPage,
     });
     const unregisterNav = host.ui.registerNavigation({
       id: 'parakeet',
-      label: 'Parakeet Dictation',
+      label: 'NVIDIA Voice (Unofficial Beta)',
       page: { id: 'parakeet' },
       icon: 'mic',
       order: 45,
