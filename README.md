@@ -19,7 +19,7 @@ openclaw plugins install @hannesrudolph/openclaw-parakeet
 openclaw plugins install git:https://github.com/hannesrudolph/openclaw-parakeet
 ```
 
-After installing, open **Parakeet Dictation** in the OpenClaw Control UI and click **Download & Activate**.
+After installing, open **Parakeet Dictation** in the OpenClaw Control UI and click **Download & Activate**. Keep the page open: once the worker is ready, that click selects Parakeet for this gateway’s chat microphone and batch audio. If you leave during the download, setup continues without changing routing; return and choose **Use for dictation**. A gateway with the selected model and runtime already installed can use that button without repeating setup. If the gateway configuration changes in the meantime, review the new routing before activating.
 
 ## If dictation stops after an OpenClaw upgrade
 
@@ -31,7 +31,7 @@ If the Gateway reports `missing-openclaw-peer-link`, the plugin could not load a
 
 1. **Zero-prerequisite 1-click setup.** No Homebrew, system Python, `uv`, or `ffmpeg` required. On first run, the plugin checks hardware, RAM, and free disk space, discloses the footprint upfront, downloads Astral's standalone `uv` binary into its isolated state folder (`~/.openclaw-local-dictation`), creates a private Python 3.12 environment, installs the matching backend and bundled `ffmpeg`, downloads the selected open-weight model, and activates dictation.
 2. **Non-blocking realtime streaming & mid-stream commits.** Supports multi-minute dictation with automatic pause-based utterance commits and Stop finalization.
-3. **Shared across OpenClaw gateways.** Multiple gateways on the same machine share one model download on disk and attach to a single resident local worker in RAM.
+3. **Shared across OpenClaw gateways.** Multiple gateways on the same machine share one model download on disk and attach to a single resident local worker in RAM. Routing and new provider backups are gateway-specific. Older backups in shared `settings.json` are preserved but not automatically restored because their originating gateway is unknown.
 4. **Power-user local model paths.** Pick **Custom local path…** under Dictation Settings to point directly at a local Parakeet model directory on disk without re-downloading.
 5. **100% local privacy.** All speech stays on your device and never falls back silently to cloud STT. Switch between Parakeet and any other configured transcription provider directly from the plugin page.
 

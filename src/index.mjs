@@ -45,6 +45,15 @@ export function createPlugin({ managerFactory } = {}) {
         onChange: (payload) => events.emit('changed', payload),
       });
 
+      // Weights and the worker can be shared, but a provider backup belongs to
+      // the gateway whose config was patched. Never replay legacy unscoped backups.
+      let routingStore;
+      const backups = () => routingStore ??= api.runtime.state.openKeyedStore({ namespace: 'dictation-routing', maxEntries: 1 });
+      async function getStatus() {
+        const [status, backup] = await Promise.all([manager.getStatus(), backups().lookup('previous')]);
+        return { ...status, settings: { ...status.settings, providerBackup: backup ?? null } };
+      }
+
       // Resident loopback worker lifecycle tied to Gateway service start/stop.
       api.registerService({
         id: 'openclaw-parakeet:worker',
@@ -224,14 +233,19 @@ export function createPlugin({ managerFactory } = {}) {
 
       return {
         async status() {
-          return encodeJson(await manager.getStatus());
+          return encodeJson(await getStatus());
         },
         async logs(input) {
           return encodeJson({ lines: manager.getLogs(input?.lines ?? 120) });
         },
         async setup(input) {
-          const alreadyRunning = (await manager.getStatus()).setup.running;
-          if (!alreadyRunning) {
+          const status = await manager.getStatus();
+          if (!status.setup.running && !input?.forceReinstall && status.installed &&
+              (!input?.model || input.model === status.settings.model)) {
+            if (!status.worker.ready) await manager.startWorker({ waitForReady: true });
+            return encodeJson(await getStatus());
+          }
+          if (!status.setup.running) {
             manager
               .runSetup({
                 model: input?.model,
@@ -242,7 +256,7 @@ export function createPlugin({ managerFactory } = {}) {
               });
           }
           await new Promise((r) => setTimeout(r, 150));
-          return encodeJson(await manager.getStatus());
+          return encodeJson(await getStatus());
         },
         async worker_control(input) {
           if (input.action === 'start') {
@@ -252,7 +266,7 @@ export function createPlugin({ managerFactory } = {}) {
           } else if (input.action === 'restart') {
             await manager.restartWorker({ forceShared: true });
           }
-          return encodeJson(await manager.getStatus());
+          return encodeJson(await getStatus());
         },
         async save_settings(input) {
           await manager.updateSettings({
@@ -261,17 +275,18 @@ export function createPlugin({ managerFactory } = {}) {
             ...(input.cleanup !== undefined ? { cleanup: input.cleanup } : {}),
             ...(input.dictionary !== undefined ? { dictionary: input.dictionary } : {}),
           });
-          return encodeJson(await manager.getStatus());
+          return encodeJson(await getStatus());
         },
         async delete_cache() {
           const res = await manager.deleteCache();
-          const status = await manager.getStatus();
+          const status = await getStatus();
           return encodeJson({ ...res, status });
         },
         async record_provider_backup(input) {
           const parsed = input.backupJson === null ? null : JSON.parse(input.backupJson);
-          await manager.updateSettings({ providerBackup: parsed });
-          return encodeJson(await manager.getStatus());
+          if (parsed === null) await backups().delete('previous');
+          else await backups().register('previous', parsed);
+          return encodeJson(await getStatus());
         },
         async test_upload_chunk(input) {
           pruneUploads();

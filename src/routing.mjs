@@ -11,7 +11,7 @@ export function getRoutingState(gatewayConfig, talkCatalog) {
     isBatchLocal: firstAudio?.provider === 'parakeet-local',
     isStreamingLocal: activeProvider === 'parakeet-local',
     isFullyActive:
-      firstAudio?.provider === 'parakeet-local' && activeProvider === 'parakeet-local',
+      gatewayConfig?.tools?.media?.audio?.enabled !== false && firstAudio?.provider === 'parakeet-local' && activeProvider === 'parakeet-local',
   };
 }
 
@@ -117,6 +117,9 @@ export function buildUpdateActiveModelPatch(gatewayConfig, backup, nextModel, { 
   if (models[owned].model !== nextModel) {
     patch.tools = { media: { models: models.map((entry, index) => index === owned ? localAudioRow(nextModel) : entry) } };
     replacePaths.push('tools.media.models');
+  }
+  if (activate && gatewayConfig?.tools?.media?.audio?.enabled === false) {
+    (patch.tools ??= { media: {} }).media.audio = { enabled: true };
   }
   if (activate && !hasLocalTalk) patch.talk = { transcription: { provider: 'parakeet-local' } };
   return Object.keys(patch).length ? { patch, replacePaths } : null;

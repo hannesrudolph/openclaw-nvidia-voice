@@ -184,3 +184,12 @@ test('unknown decoder tokens cannot flood the composer or swallow adjacent speec
   assert.equal(postProcessTranscript(run, { collapseWhitespace: false, trimWhitespace: false }), '');
   assert.equal(postProcessTranscript('before<unk>after <tag>'), 'before after <tag>');
 });
+
+test('an explicitly disabled batch route is not active until consent re-enables it', () => {
+  const cfg = { talk: { transcription: { provider: 'parakeet-local' } },
+    tools: { media: { audio: { enabled: false }, models: [{ provider: 'parakeet-local', model: 'cached', capabilities: ['audio'] }] } } };
+  assert.equal(getRoutingState(cfg).isFullyActive, false);
+  assert.deepEqual(buildUpdateActiveModelPatch(cfg, null, 'cached', { activate: true }), {
+    patch: { tools: { media: { audio: { enabled: true } } } }, replacePaths: [],
+  });
+});
