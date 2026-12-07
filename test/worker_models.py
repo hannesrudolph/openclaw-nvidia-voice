@@ -2,6 +2,7 @@
 import asyncio
 import base64
 import io
+import subprocess
 import sys
 import threading
 import unittest
@@ -117,25 +118,30 @@ class Budgets(unittest.IsolatedAsyncioTestCase):
         unknown = self.request(b'12345678', b'9')
         self.assertEqual((await worker.handle_transcribe(unknown)).status, 413)
         self.assertEqual(unknown.content.read.await_args.args, (1,))
-        def infer(state, path):
-            self.assertEqual(path.read_bytes(), b'12345678')
-            self.assertEqual((state.batch_slots, state.queued_jobs, state.active_jobs), (1, 0, 1))
+        async def convert(raw, wav, limits):
+            self.assertEqual(raw.read_bytes(), b'12345678')
+            self.assertEqual((self.state.batch_slots, self.state.queued_jobs, self.state.active_jobs), (1, 1, 0))
+            self.assertFalse(self.state.inference_lock.locked())
+            wav.touch()
+        def infer(path):
+            self.assertTrue(path.exists())
+            self.assertEqual((self.state.batch_slots, self.state.queued_jobs, self.state.active_jobs), (1, 0, 1))
             return 'ok'
-        with patch.object(worker, '_run_batch_transcribe', infer):
+        with patch.object(worker, 'convert_to_wav_16k', convert), patch.object(self.state, 'transcribe_file_sync', infer):
             self.assertEqual((await worker.handle_transcribe(self.request(b'12345678'))).status, 200)
-        with patch.object(worker, '_run_batch_transcribe', side_effect=RuntimeError('model failed')):
+        with patch.object(worker, 'convert_to_wav_16k'), patch.object(self.state, 'transcribe_file_sync', side_effect=RuntimeError('model failed')):
             self.assertEqual((await worker.handle_transcribe(self.request(b'a'))).status, 500)
         self.assertEqual((self.state.batch_slots, self.state.queued_jobs, self.state.active_jobs), (0, 0, 0))
 
     async def test_cancelled_batch_keeps_slot_until_native_job_exits(self):
         started, release = asyncio.Event(), threading.Event()
         loop = asyncio.get_running_loop()
-        def infer(state, path):
+        def infer(path):
             loop.call_soon_threadsafe(started.set)
             if not release.wait(3):
                 raise AssertionError('test did not release inference')
             return 'done'
-        with patch.object(worker, '_run_batch_transcribe', infer):
+        with patch.object(worker, 'convert_to_wav_16k'), patch.object(self.state, 'transcribe_file_sync', infer):
             job = asyncio.create_task(worker.handle_transcribe(self.request(b'pcm')))
             try:
                 await asyncio.wait_for(started.wait(), 2)
@@ -148,6 +154,78 @@ class Budgets(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(asyncio.CancelledError):
                 await job
         self.assertEqual((self.state.active_jobs, self.state.batch_slots), (0, 0))
+
+    async def test_decoded_sample_boundary_wav_and_flac(self):
+        samples = 1600  # 100 ms of ordinary audio; exercise the policy at a tiny scale
+        self.state.limits = worker.AudioLimits(batch_bytes=65536, batch_samples=samples)
+        def infer(path):
+            with wave.open(str(path)) as w:
+                self.assertEqual((w.getframerate(), w.getnchannels(), w.getsampwidth(), w.getnframes()),
+                                 (16000, 1, 2, samples))
+            return 'ok'
+        for fmt, rate in (('wav', 16000), ('flac', 16000), ('wav', 8000)):
+            input_limit = samples * rate // 16000
+            for count, status in ((input_limit, 200), (input_limit + 1, 413)):
+                with self.subTest(fmt=fmt, rate=rate, count=count):
+                    wav = io.BytesIO()
+                    with wave.open(wav, 'wb') as w:
+                        w.setparams((1, 2, rate, 0, 'NONE', ''))
+                        w.writeframes(np.arange(count, dtype='<i2').tobytes())
+                    clip = wav.getvalue()
+                    if fmt == 'flac':
+                        clip = subprocess.run([worker.resolve_ffmpeg_binary(), '-loglevel', 'error', '-i', 'pipe:0',
+                                               '-f', 'flac', 'pipe:1'], input=clip, capture_output=True,
+                                              check=True, timeout=5).stdout
+                    with patch.object(self.state, 'transcribe_file_sync', side_effect=infer) as model:
+                        response = await worker.handle_transcribe(self.request(clip))
+                        self.assertEqual(response.status, status, response.text)
+                        self.assertEqual(model.call_count, int(status == 200))
+                    self.assertEqual((self.state.batch_slots, self.state.queued_jobs, self.state.active_jobs), (0, 0, 0))
+
+    async def test_decoder_timeout_and_cancel_reap_before_releasing_slot(self):
+        for cancel in (False, True):
+            with self.subTest(cancel=cancel):
+                self.state.limits = worker.AudioLimits(decoder_seconds=2 if cancel else .02)
+                reading, reaping, reaped = asyncio.Event(), asyncio.Event(), asyncio.Event()
+                proc = Mock(returncode=None)
+                async def read(n):
+                    if proc.kill.called:
+                        return b''
+                    reading.set()
+                    await asyncio.Event().wait()
+                async def wait():
+                    reaping.set()
+                    await reaped.wait()
+                    proc.returncode = -1
+                proc.stdout.read = read
+                proc.wait = AsyncMock(side_effect=wait)
+                with patch.object(asyncio, 'create_subprocess_exec', AsyncMock(return_value=proc)), \
+                     patch.object(self.state, 'transcribe_file_sync') as model:
+                    job = asyncio.create_task(worker.handle_transcribe(self.request(b'clip')))
+                    await asyncio.wait_for(reading.wait(), 1)
+                    if cancel:
+                        job.cancel()
+                    await asyncio.wait_for(reaping.wait(), 1)
+                    try:
+                        self.assertEqual((self.state.batch_slots, self.state.queued_jobs), (1, 1))
+                        self.assertFalse(self.state.inference_lock.locked())
+                        if cancel:
+                            job.cancel()
+                            await asyncio.sleep(0)
+                            self.assertFalse(job.done())
+                    finally:
+                        reaped.set()
+                    if cancel:
+                        with self.assertRaises(asyncio.CancelledError):
+                            await job
+                    else:
+                        result = await job
+                        self.assertEqual(result.status, 408)
+                        self.assertIn('conversion timed out', result.text)
+                    proc.kill.assert_called_once_with()
+                    proc.wait.assert_awaited_once()
+                    model.assert_not_called()
+                    self.assertEqual((self.state.batch_slots, self.state.queued_jobs, self.state.active_jobs), (0, 0, 0))
 
     def frame(self, raw=b'\xff\xff', encoding='g711_ulaw', rate=8000):
         return {'message_type': 'input_audio_chunk', 'encoding': encoding, 'sample_rate': rate,
