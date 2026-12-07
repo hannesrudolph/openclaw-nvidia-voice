@@ -1571,12 +1571,15 @@ function createPlugin({ managerFactory } = {}) {
             connectTimeoutMessage: "Local dictation worker connection timeout",
             reconnectLimitMessage: "Local dictation worker reconnect limit reached",
             sendAudio: (audio, transport) => {
-              transport.sendJson({
-                message_type: "input_audio_chunk",
-                encoding: "g711_ulaw",
-                sample_rate: 8e3,
-                audio_base_64: audio.toString("base64")
-              });
+              const frameBytes = 2 * 8e3;
+              for (let offset = 0; offset < audio.length; offset += frameBytes) {
+                transport.sendJson({
+                  message_type: "input_audio_chunk",
+                  encoding: "g711_ulaw",
+                  sample_rate: 8e3,
+                  audio_base_64: audio.subarray(offset, offset + frameBytes).toString("base64")
+                });
+              }
             },
             onClose: (transport) => {
               closing = true;
