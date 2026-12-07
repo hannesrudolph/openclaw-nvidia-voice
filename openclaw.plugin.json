@@ -2,7 +2,7 @@
   "id": "openclaw-parakeet",
   "name": "NVIDIA Voice (Unofficial Beta)",
   "description": "Local speech-to-text. After install on an eligible gateway: Pages → NVIDIA Voice (Unofficial Beta) → Download & Activate. Independent community plugin; not affiliated with NVIDIA.",
-  "version": "1.0.0-beta.4",
+  "version": "1.0.0-beta.5",
   "categories": [
     "voice"
   ],

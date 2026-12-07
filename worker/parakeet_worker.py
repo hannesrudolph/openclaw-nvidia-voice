@@ -10,6 +10,7 @@ Endpoints (all require Authorization: Bearer <PARAKEET_WORKER_TOKEN>):
 
 import asyncio
 import base64
+import binascii
 import json
 import os
 import shutil
@@ -19,6 +20,7 @@ import sys
 import tempfile
 import time
 import wave
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
@@ -178,14 +180,45 @@ def _infer_onnx_model_name(local_path: str) -> str:
     return "nemo-parakeet-tdt-0.6b-v3"
 
 
+@dataclass(frozen=True)
+class AudioLimits:
+    batch_bytes: int = 32 * 1024 * 1024
+    realtime_sessions: int = 4
+    frame_samples: int = 2 * 16000       # normalized mono samples
+    pending_samples: int = 32 * 16000   # room for a 25-second segment plus inference lag
+
+    @property
+    def message_bytes(self) -> int:
+        return 1024 + 4 * ((2 * self.frame_samples + 2) // 3)
+
+
+async def run_native(func, *args):
+    # A cancelled asyncio waiter does not stop its native inference thread. Keep
+    # the caller's lock, slot and temporary files until that work actually exits.
+    task = asyncio.create_task(asyncio.to_thread(func, *args))
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        while not task.done():
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                continue
+        task.result()
+        raise
+
+
 class WorkerState:
-    def __init__(self, model_id: str, token: str, max_queue_depth: int, backend: str = "mlx"):
+    def __init__(self, model_id: str, token: str, max_queue_depth: int, backend: str = "mlx", *, limits=AudioLimits()):
         self.model_id = model_id
         self.is_nemotron = model_id in NEMOTRON_IDS
         self.token = token
         self.backend = backend
         self.device_label = "mlx-apple-silicon" if backend == "mlx" else backend
-        self.max_queue_depth = max(1, max_queue_depth)
+        self.max_queue_depth = min(16, max(1, max_queue_depth))
+        self.limits = limits
+        self.batch_slots = 0
+        self.realtime_sessions = 0
         self.started_at = time.monotonic()
         self.model = None
         self.loading = True
@@ -322,51 +355,61 @@ async def handle_transcribe(request: web.Request) -> web.Response:
             status=503,
         )
 
-    if state.queued_jobs >= state.max_queue_depth:
-        return web.json_response(
-            {"error": f"Worker queue full ({state.max_queue_depth} pending jobs)"},
-            status=429,
-        )
+    limit = state.limits.batch_bytes
+    if request.headers.get("Content-Encoding", "identity").lower() != "identity":
+        return web.json_response({"error": "HTTP content encoding is not supported"}, status=415)
+    if request.content_length is not None and request.content_length > limit:
+        return web.json_response({"error": f"Audio upload exceeds {limit} bytes"}, status=413)
+    if state.batch_slots >= state.max_queue_depth:
+        return web.json_response({"error": "Worker batch slots full; retry later"}, status=429)
 
-    body = await request.read()
-    if not body:
-        return web.json_response({"error": "Empty audio payload"}, status=400)
-
-    file_name = request.headers.get("X-Audio-Filename", "audio.webm")
-    suffix = Path(file_name).suffix or ".webm"
-
+    # No await between the check and reservation. Count uploads, queued files
+    # and active inference, including bodies without a Content-Length header.
+    state.batch_slots += 1
     state.queued_jobs += 1
+    queued = True
     t0 = time.monotonic()
     try:
-        async with state.inference_lock:
-            state.queued_jobs = max(0, state.queued_jobs - 1)
-            state.active_jobs += 1
-            try:
-                text = await asyncio.to_thread(_run_batch_transcribe, state, body, suffix)
+        with tempfile.TemporaryDirectory(prefix="parakeet-batch-") as td:
+            raw_path = Path(td) / "input"  # ffmpeg probes the actual container
+            total = 0
+            with raw_path.open("wb") as out:
+                async with asyncio.timeout(120):
+                    while True:
+                        chunk = await asyncio.wait_for(request.content.read(min(65536, limit - total + 1)), 30)
+                        if not chunk:
+                            break
+                        total += len(chunk)
+                        if total > limit:
+                            return web.json_response({"error": f"Audio upload exceeds {limit} bytes"}, status=413)
+                        out.write(chunk)
+            if not total:
+                return web.json_response({"error": "Empty audio payload"}, status=400)
+            async with state.inference_lock:
+                state.queued_jobs -= 1
+                queued = False
+                state.active_jobs += 1
+                try:
+                    text = await run_native(_run_batch_transcribe, state, raw_path)
+                finally:
+                    state.active_jobs -= 1
                 state.completed_jobs += 1
-                elapsed_ms = int((time.monotonic() - t0) * 1000)
-                return web.json_response(
-                    {
-                        "text": text,
-                        "model": state.model_id,
-                        "elapsedMs": elapsed_ms,
-                    }
-                )
-            finally:
-                state.active_jobs = max(0, state.active_jobs - 1)
+                return web.json_response({"text": text, "model": state.model_id,
+                                          "elapsedMs": int((time.monotonic() - t0) * 1000)})
+    except asyncio.TimeoutError:
+        return web.json_response({"error": "Audio upload timed out"}, status=408)
     except Exception as exc:
-        state.queued_jobs = max(0, state.queued_jobs - 1)
         return web.json_response({"error": str(exc)}, status=500)
+    finally:
+        if queued:
+            state.queued_jobs -= 1
+        state.batch_slots -= 1
 
 
-def _run_batch_transcribe(state: WorkerState, body: bytes, suffix: str) -> str:
-    with tempfile.TemporaryDirectory(prefix="parakeet-batch-") as td:
-        td_path = Path(td)
-        raw_path = td_path / f"input{suffix}"
-        raw_path.write_bytes(body)
-        wav_path = td_path / "normalized.wav"
-        convert_to_wav_16k(raw_path, wav_path)
-        return state.transcribe_file_sync(wav_path)
+def _run_batch_transcribe(state: WorkerState, raw_path: Path) -> str:
+    wav_path = raw_path.with_name("normalized.wav")
+    convert_to_wav_16k(raw_path, wav_path)
+    return state.transcribe_file_sync(wav_path)
 
 
 def _segment_rms(samples: np.ndarray) -> float:
@@ -428,11 +471,47 @@ async def _safe_send_json(ws: web.WebSocketResponse, payload: dict) -> bool:
         return False
 
 
+def decode_audio_frame(payload: dict, limits: AudioLimits, remaining: int) -> np.ndarray:
+    encoding = payload.get("encoding", "g711_ulaw")
+    rate = payload.get("sample_rate", payload.get("sampleRate", 8000))
+    ulaw = encoding in ("g711_ulaw", "ulaw", "ulaw_8000", "mulaw")
+    if type(rate) is not int or not ((ulaw and rate == 8000) or (encoding == "pcm16" and rate == 16000)):
+        raise ValueError("Expected g711_ulaw at 8000 Hz or pcm16 at 16000 Hz")
+    data = payload.get("audio_base_64", payload.get("audio", ""))
+    if not isinstance(data, str) or len(data) % 4:
+        raise ValueError("Invalid base64 audio")
+    # Bound decoded bytes AND resampled float32 output before either allocation.
+    padding = 2 if data.endswith("==") else int(data.endswith("="))
+    size = len(data) // 4 * 3 - padding
+    if not ulaw and size % 2:
+        raise ValueError("PCM16 requires whole samples")
+    samples = size * 2 if ulaw else size // 2
+    if samples > limits.frame_samples:
+        raise ValueError("Realtime audio frame too large; send smaller chunks")
+    if samples > remaining:
+        raise ValueError("Realtime audio backlog full; stop and retry")
+    try:
+        raw = base64.b64decode(data, validate=True)
+    except (ValueError, binascii.Error) as exc:
+        raise ValueError("Invalid base64 audio") from exc
+    return decode_ulaw_to_float32_16k(raw) if ulaw else decode_pcm16_to_float32_16k(raw)
+
+
 async def handle_realtime(request: web.Request) -> web.WebSocketResponse:
     state: WorkerState = request.app["state"]
     check_auth(request, state.token)
 
-    ws = web.WebSocketResponse(max_msg_size=16 * 1024 * 1024)
+    if state.realtime_sessions >= state.limits.realtime_sessions:
+        raise web.HTTPTooManyRequests(text="Realtime sessions full; retry later")
+    state.realtime_sessions += 1
+    try:
+        return await _serve_realtime(request, state)
+    finally:
+        state.realtime_sessions -= 1
+
+
+async def _serve_realtime(request, state):
+    ws = web.WebSocketResponse(max_msg_size=state.limits.message_bytes, compress=False, receive_timeout=120)
     await ws.prepare(request)
 
     if state.model is None:
@@ -451,32 +530,32 @@ async def handle_realtime(request: web.Request) -> web.WebSocketResponse:
 
     # Shared buffer between the non-blocking WebSocket reader and background transcriber.
     # Keeping reads decoupled prevents partial-transcription backlogs from blocking `commit`.
-    buf = np.zeros(0, dtype=np.float32)
+    buf = np.empty(state.limits.pending_samples, dtype=np.float32)
+    used = 0
     last_partial_len = 0
     last_partial_text = ""
     partial_stride_samples = 12800  # ~0.8s @ 16kHz
     commit_pending = False
-    reader_done = False
     wakeup = asyncio.Event()
 
     async def run_inference(audio: np.ndarray) -> str:
         async with state.inference_lock:
             state.active_jobs += 1
             try:
-                return await asyncio.to_thread(state.transcribe_samples_sync, audio)
+                return await run_native(state.transcribe_samples_sync, audio)
             finally:
                 state.active_jobs = max(0, state.active_jobs - 1)
 
     async def transcriber_loop() -> None:
-        nonlocal buf, last_partial_len, last_partial_text, commit_pending
+        nonlocal used, last_partial_len, last_partial_text, commit_pending
         while True:
             await wakeup.wait()
             wakeup.clear()
 
             if commit_pending:
                 commit_pending = False
-                audio = buf
-                buf = np.zeros(0, dtype=np.float32)
+                audio = buf[:used].copy()
+                used = 0
                 last_partial_len = 0
                 last_partial_text = ""
                 if len(audio) < 800:
@@ -485,39 +564,38 @@ async def handle_realtime(request: web.Request) -> web.WebSocketResponse:
                     text = await run_inference(audio)
                     state.completed_jobs += 1
                     await _safe_send_json(ws, {"message_type": "committed_transcript", "reason": "stop", "text": text})
-                if reader_done and len(buf) == 0 and not commit_pending:
-                    break
-                if len(buf) > 0 or commit_pending:
+                del audio
+                if used or commit_pending:
                     wakeup.set()
                 continue
 
-            if reader_done:
-                break
-
-            if len(buf) < 800:
+            if used < 800:
                 continue
 
             # Check if a completed utterance should be committed mid-stream so the active
             # buffer stays short and durable even during multi-minute dictations.
-            split_idx = _detect_vad_split(buf)
+            split_idx = _detect_vad_split(buf[:used])
             if split_idx is not None:
-                segment = buf[:split_idx]
-                buf = buf[split_idx:]
+                segment = buf[:split_idx].copy()
+                buf[:used - split_idx] = buf[split_idx:used]
+                used -= split_idx
                 last_partial_len = 0
                 last_partial_text = ""
                 text = await run_inference(segment)
+                del segment
                 state.completed_jobs += 1
                 if text:
                     await _safe_send_json(ws, {"message_type": "committed_transcript", "reason": "segment", "text": text})
-                if commit_pending or len(buf) >= partial_stride_samples:
+                if commit_pending or used >= partial_stride_samples:
                     wakeup.set()
                 continue
 
             # Opportunistic partial caption on the current short segment.
-            if len(buf) - last_partial_len >= partial_stride_samples:
-                snapshot = buf.copy()
+            if used - last_partial_len >= partial_stride_samples:
+                snapshot = buf[:used].copy()
                 snap_len = len(snapshot)
                 text = await run_inference(snapshot)
+                del snapshot
                 last_partial_len = snap_len
                 # Do not emit a stale partial if a final commit arrived during inference.
                 if not commit_pending and text and text != last_partial_text:
@@ -526,7 +604,14 @@ async def handle_realtime(request: web.Request) -> web.WebSocketResponse:
                 if commit_pending:
                     wakeup.set()
 
-    worker_task = asyncio.create_task(transcriber_loop())
+    async def supervise():
+        try:
+            await transcriber_loop()
+        except Exception as exc:
+            await _safe_send_json(ws, {"message_type": "error", "error": str(exc)})
+            await ws.close()
+
+    worker_task = asyncio.create_task(supervise())
 
     try:
         async for msg in ws:
@@ -537,25 +622,16 @@ async def handle_realtime(request: web.Request) -> web.WebSocketResponse:
                     await _safe_send_json(ws, {"message_type": "error", "error": "Invalid JSON frame"})
                     continue
 
+                if not isinstance(payload, dict):
+                    raise ValueError("Expected a JSON object")
                 msg_type = payload.get("message_type") or payload.get("type")
                 if msg_type == "input_audio_chunk":
-                    b64 = payload.get("audio_base_64") or payload.get("audio") or ""
-                    encoding = str(payload.get("encoding") or "g711_ulaw").lower()
-                    sample_rate = int(payload.get("sample_rate") or payload.get("sampleRate") or 8000)
-                    commit = bool(payload.get("commit"))
-
-                    if b64:
-                        raw = base64.b64decode(b64)
-                        if encoding in ("g711_ulaw", "ulaw", "ulaw_8000", "mulaw"):
-                            arr = decode_ulaw_to_float32_16k(raw, sample_rate)
-                        else:
-                            arr = decode_pcm16_to_float32_16k(raw, sample_rate)
-                        if len(arr) > 0:
-                            buf = arr if len(buf) == 0 else np.concatenate((buf, arr))
-                            if len(buf) - last_partial_len >= partial_stride_samples:
-                                wakeup.set()
-
-                    if commit:
+                    arr = decode_audio_frame(payload, state.limits, len(buf) - used)
+                    buf[used:used + len(arr)] = arr
+                    used += len(arr)
+                    if used - last_partial_len >= partial_stride_samples:
+                        wakeup.set()
+                    if payload.get("commit"):
                         commit_pending = True
                         wakeup.set()
                 elif msg_type == "commit":
@@ -563,15 +639,13 @@ async def handle_realtime(request: web.Request) -> web.WebSocketResponse:
                     wakeup.set()
             elif msg.type == WSMsgType.ERROR:
                 break
+    except asyncio.TimeoutError:
+        await _safe_send_json(ws, {"message_type": "error", "error": "Realtime session idle timeout"})
     except Exception as exc:
         await _safe_send_json(ws, {"message_type": "error", "error": str(exc)})
     finally:
-        reader_done = True
-        wakeup.set()
-        try:
-            await asyncio.wait_for(worker_task, timeout=15.0)
-        except Exception:
-            worker_task.cancel()
+        worker_task.cancel()
+        await asyncio.gather(worker_task, return_exceptions=True)
         if not ws.closed:
             await ws.close()
     return ws
@@ -592,13 +666,13 @@ async def run_server() -> None:
     max_queue = int(os.environ.get("PARAKEET_MAX_QUEUE", "4"))
 
     state = WorkerState(model_id=model_id, token=token, max_queue_depth=max_queue, backend=backend)
-    app = web.Application(client_max_size=32 * 1024 * 1024)
+    app = web.Application(client_max_size=state.limits.batch_bytes, handler_args={"auto_decompress": False})
     app["state"] = state
     app.router.add_get("/health", handle_health)
     app.router.add_post("/transcribe", handle_transcribe)
     app.router.add_get("/realtime", handle_realtime)
 
-    runner = web.AppRunner(app, access_log=None)
+    runner = web.AppRunner(app, access_log=None, handler_cancellation=True)
     await runner.setup()
     site = web.TCPSite(runner, host, port)
     await site.start()

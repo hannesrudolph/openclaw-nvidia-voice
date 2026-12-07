@@ -183,6 +183,17 @@ test('a warm worker accepts dictation immediately', { timeout: 5000 }, async t =
   await worker.finish();
 });
 
+test('a long microphone callback is delivered in bounded frames without dropping its tail', { timeout: 5000 }, async t => {
+  const worker = await workerFixture(t, { ready: true });
+  await worker.session.connect();
+  const body = Buffer.concat([Buffer.alloc(16000, 0xff), nextFrame]);
+  worker.session.sendAudio(body);
+  const frames = (await worker.receive(2)).map(data => Buffer.from(data, 'base64'));
+  assert.deepEqual(frames.map(chunk => chunk.length), [16000, nextFrame.length]);
+  assert.deepEqual(Buffer.concat(frames), body);
+  await worker.finish();
+});
+
 test('reconnect resolves a replacement worker port and authorization before flushing audio', { timeout: 5000 }, async t => {
   const worker = await workerFixture(t, { ready: true });
   await worker.session.connect();
