@@ -690,7 +690,7 @@ async def run_server() -> None:
     port = int(os.environ.get("PARAKEET_WORKER_PORT", "0"))
     backend = os.environ.get("PARAKEET_BACKEND", "mlx")
     default_model = (
-        "mlx-community/parakeet-tdt-0.6b-v3"
+        NEMOTRON_MODEL
         if backend == "mlx"
         else "nemo-parakeet-tdt-0.6b-v3"
     )

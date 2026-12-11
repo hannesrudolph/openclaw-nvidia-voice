@@ -366,7 +366,7 @@ export function createWorkerManager({ stateDir, pluginConfig = {}, onChange = ()
     }
   }
 
-  // Keep the optional engine's package graph out of existing Parakeet installs.
+  // Keep MLX Audio's package graph out of existing Parakeet installs.
   function runtimeFor(model = settings.model) {
     const nemotron = isNemotronModel(model);
     const dir = path.join(stateDir, nemotron ? 'venv-nemotron' : 'venv');

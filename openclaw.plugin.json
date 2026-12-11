@@ -46,7 +46,7 @@
   "uiHints": {
     "model": {
       "label": "Local dictation model",
-      "placeholder": "mlx-community/parakeet-tdt-0.6b-v3"
+      "placeholder": "Automatic (Nemotron 3.5 on compatible Apple Silicon, Parakeet v3 on ONNX)"
     },
     "autoStart": {
       "label": "Start local worker automatically when installed",
@@ -67,10 +67,7 @@
     "parakeet-local": {
       "capabilities": [
         "audio"
-      ],
-      "defaultModels": {
-        "audio": "mlx-community/parakeet-tdt-0.6b-v3"
-      }
+      ]
     }
   },
   "contracts": {
