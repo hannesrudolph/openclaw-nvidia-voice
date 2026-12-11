@@ -210,11 +210,12 @@ import path from "node:path";
 
 // worker/nemotron.json
 var nemotron_default = {
-  id: "mlx-community/nemotron-labs-unified-asr-0.6b-8bit",
+  id: "mlx-community/nemotron-3.5-asr-streaming-0.6b",
+  label: "Nemotron 3.5 ASR Streaming 0.6B (BF16 \xB7 40 locales)",
+  approxSizeGb: 1.276,
+  license: "NVIDIA Open Model License",
+  languages: "40 language locales",
   package: "mlx-audio[stt]==0.6.9",
-  label: "Nemotron Labs Unified ASR 0.6B (8-bit \xB7 25 languages)",
-  approxSizeGb: 0.744,
-  license: "OpenMDW 1.1",
   alternatives: [
     {
       id: "mlx-community/nemotron-3.5-asr-streaming-0.6b-8bit",
@@ -222,6 +223,13 @@ var nemotron_default = {
       approxSizeGb: 0.756,
       license: "NVIDIA Open Model License",
       languages: "40 language locales"
+    },
+    {
+      id: "mlx-community/nemotron-labs-unified-asr-0.6b-8bit",
+      label: "Nemotron Labs Unified ASR 0.6B (8-bit \xB7 25 languages)",
+      approxSizeGb: 0.744,
+      license: "OpenMDW 1.1",
+      languages: "25 European languages"
     }
   ]
 };
@@ -229,14 +237,17 @@ var nemotron_default = {
 // src/settings.mjs
 var NEMOTRON_MODEL = nemotron_default.id;
 var isNemotronModel = (id) => id === nemotron_default.id || nemotron_default.alternatives.some((model) => model.id === id);
-var NEMOTRON_PACKAGE = nemotron_default.package;
+var LEGACY_MLX_MODEL = "mlx-community/parakeet-tdt-0.6b-v3";
+var { package: NEMOTRON_PACKAGE, alternatives, ...standard } = nemotron_default;
 var MLX_MODEL_CATALOG = [
+  { ...standard, runtime: "mlx-audio", recommended: true },
+  ...alternatives.map((model) => ({ ...model, runtime: "mlx-audio", recommended: false })),
   {
-    id: "mlx-community/parakeet-tdt-0.6b-v3",
+    id: LEGACY_MLX_MODEL,
     label: "Parakeet TDT 0.6B v3 (Multilingual \xB7 25 languages)",
     approxSizeGb: 2.51,
     languages: "25 European languages + English",
-    recommended: true
+    recommended: false
   },
   {
     id: "mlx-community/parakeet-tdt-0.6b-v2",
@@ -244,17 +255,7 @@ var MLX_MODEL_CATALOG = [
     approxSizeGb: 2.47,
     languages: "English",
     recommended: false
-  },
-  {
-    id: nemotron_default.id,
-    label: nemotron_default.label,
-    approxSizeGb: nemotron_default.approxSizeGb,
-    license: nemotron_default.license,
-    runtime: "mlx-audio",
-    languages: "25 European languages",
-    recommended: false
-  },
-  ...nemotron_default.alternatives.map((model) => ({ ...model, runtime: "mlx-audio", recommended: false }))
+  }
 ];
 var ONNX_MODEL_CATALOG = [
   {
@@ -275,8 +276,12 @@ var ONNX_MODEL_CATALOG = [
 function isAppleSilicon(platform = process.platform, arch = process.arch) {
   return platform === "darwin" && arch === "arm64";
 }
-function getModelCatalog(backend = isAppleSilicon() ? "mlx" : "onnx-cpu") {
-  return backend === "mlx" ? MLX_MODEL_CATALOG : ONNX_MODEL_CATALOG;
+function getModelCatalog(backend = isAppleSilicon() ? "mlx" : "onnx-cpu", darwinMajor = isAppleSilicon() ? parseInt(os.release(), 10) : void 0) {
+  if (backend !== "mlx") return ONNX_MODEL_CATALOG;
+  if (darwinMajor < 23) {
+    return MLX_MODEL_CATALOG.filter((m) => !isNemotronModel(m.id)).map((m) => ({ ...m, recommended: m.id === LEGACY_MLX_MODEL }));
+  }
+  return MLX_MODEL_CATALOG;
 }
 var MODEL_CATALOG = getModelCatalog();
 var DEFAULT_MODEL = MODEL_CATALOG[0].id;
@@ -335,8 +340,15 @@ function sanitizeSettings(raw, fallback) {
   const providerBackup = obj.providerBackup && typeof obj.providerBackup === "object" ? obj.providerBackup : base.providerBackup;
   return { model, autoStart, cleanup, dictionary, providerBackup };
 }
-function loadSettings(stateDir, pluginConfig = {}, backend) {
+function stateDefaults(stateDir, pluginConfig, backend) {
   const fallback = defaultSettings(pluginConfig, backend);
+  if (fallback.model !== NEMOTRON_MODEL || typeof pluginConfig?.model === "string" && pluginConfig.model.trim()) return fallback;
+  const legacyCache = path.join(stateDir, "hf-cache", "hub", `models--${LEGACY_MLX_MODEL.replace("/", "--")}`);
+  if (fs.existsSync(legacyCache)) fallback.model = LEGACY_MLX_MODEL;
+  return fallback;
+}
+function loadSettings(stateDir, pluginConfig = {}, backend) {
+  const fallback = stateDefaults(stateDir, pluginConfig, backend);
   const filePath = path.join(stateDir, "settings.json");
   try {
     const text = fs.readFileSync(filePath, "utf8");
@@ -347,7 +359,7 @@ function loadSettings(stateDir, pluginConfig = {}, backend) {
 }
 function saveSettings(stateDir, nextSettings, pluginConfig = {}, backend) {
   fs.mkdirSync(stateDir, { recursive: true });
-  const sanitized = sanitizeSettings(nextSettings, defaultSettings(pluginConfig, backend));
+  const sanitized = sanitizeSettings(nextSettings, stateDefaults(stateDir, pluginConfig, backend));
   const filePath = path.join(stateDir, "settings.json");
   const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
   fs.writeFileSync(tmpPath, JSON.stringify(sanitized, null, 2) + "\n", { mode: 384 });
@@ -1505,10 +1517,11 @@ function createPlugin({ managerFactory } = {}) {
           await manager.stopWorker();
         }
       });
+      const selectedModel = manager.getSettings().model;
       api.registerMediaUnderstandingProvider({
         id: "parakeet-local",
         capabilities: ["audio"],
-        defaultModels: { audio: DEFAULT_MODEL },
+        defaultModels: { audio: selectedModel },
         resolveAuth: () => ({
           kind: "none",
           source: "openclaw-parakeet loopback no-auth"
@@ -1532,7 +1545,7 @@ function createPlugin({ managerFactory } = {}) {
         id: "parakeet-local",
         label: "NVIDIA Voice (Unofficial Beta)",
         aliases: ["parakeet", "local-dictation"],
-        defaultModel: DEFAULT_MODEL,
+        defaultModel: selectedModel,
         isConfigured: () => Boolean(manager.getRealtimeEndpoint()),
         isConfiguredAsync: async () => {
           if (manager.getRealtimeEndpoint()) return true;

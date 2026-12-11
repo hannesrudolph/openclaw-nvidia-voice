@@ -6,15 +6,19 @@ import nemotron from '../worker/nemotron.json' with { type: 'json' };
 
 export const NEMOTRON_MODEL = nemotron.id;
 export const isNemotronModel = id => id === nemotron.id || nemotron.alternatives.some(model => model.id === id);
-export const NEMOTRON_PACKAGE = nemotron.package;
 
+const LEGACY_MLX_MODEL = 'mlx-community/parakeet-tdt-0.6b-v3';
+const { package: NEMOTRON_PACKAGE, alternatives, ...standard } = nemotron;
+export { NEMOTRON_PACKAGE };
 export const MLX_MODEL_CATALOG = [
+  { ...standard, runtime: 'mlx-audio', recommended: true },
+  ...alternatives.map(model => ({ ...model, runtime: 'mlx-audio', recommended: false })),
   {
-    id: 'mlx-community/parakeet-tdt-0.6b-v3',
+    id: LEGACY_MLX_MODEL,
     label: 'Parakeet TDT 0.6B v3 (Multilingual · 25 languages)',
     approxSizeGb: 2.51,
     languages: '25 European languages + English',
-    recommended: true,
+    recommended: false,
   },
   {
     id: 'mlx-community/parakeet-tdt-0.6b-v2',
@@ -23,16 +27,6 @@ export const MLX_MODEL_CATALOG = [
     languages: 'English',
     recommended: false,
   },
-  {
-    id: nemotron.id,
-    label: nemotron.label,
-    approxSizeGb: nemotron.approxSizeGb,
-    license: nemotron.license,
-    runtime: 'mlx-audio',
-    languages: '25 European languages',
-    recommended: false,
-  },
-  ...nemotron.alternatives.map(model => ({ ...model, runtime: 'mlx-audio', recommended: false })),
 ];
 
 export const ONNX_MODEL_CATALOG = [
@@ -56,8 +50,17 @@ export function isAppleSilicon(platform = process.platform, arch = process.arch)
   return platform === 'darwin' && arch === 'arm64';
 }
 
-export function getModelCatalog(backend = isAppleSilicon() ? 'mlx' : 'onnx-cpu') {
-  return backend === 'mlx' ? MLX_MODEL_CATALOG : ONNX_MODEL_CATALOG;
+export function getModelCatalog(
+  backend = isAppleSilicon() ? 'mlx' : 'onnx-cpu',
+  darwinMajor = isAppleSilicon() ? parseInt(os.release(), 10) : undefined,
+) {
+  if (backend !== 'mlx') return ONNX_MODEL_CATALOG;
+  // MLX Audio wheels require macOS 14 (Darwin 23) or newer.
+  if (darwinMajor < 23) {
+    return MLX_MODEL_CATALOG.filter(m => !isNemotronModel(m.id))
+      .map(m => ({ ...m, recommended: m.id === LEGACY_MLX_MODEL }));
+  }
+  return MLX_MODEL_CATALOG;
 }
 
 export const MODEL_CATALOG = getModelCatalog();
@@ -148,8 +151,18 @@ export function sanitizeSettings(raw, fallback) {
   return { model, autoStart, cleanup, dictionary, providerBackup };
 }
 
-export function loadSettings(stateDir, pluginConfig = {}, backend) {
+function stateDefaults(stateDir, pluginConfig, backend) {
   const fallback = defaultSettings(pluginConfig, backend);
+  // Older setups could cache the implicit Parakeet default without saving a model.
+  // Prefer continuity even when the user needs to repair the Python environment.
+  if (fallback.model !== NEMOTRON_MODEL || (typeof pluginConfig?.model === 'string' && pluginConfig.model.trim())) return fallback;
+  const legacyCache = path.join(stateDir, 'hf-cache', 'hub', `models--${LEGACY_MLX_MODEL.replace('/', '--')}`);
+  if (fs.existsSync(legacyCache)) fallback.model = LEGACY_MLX_MODEL;
+  return fallback;
+}
+
+export function loadSettings(stateDir, pluginConfig = {}, backend) {
+  const fallback = stateDefaults(stateDir, pluginConfig, backend);
   const filePath = path.join(stateDir, 'settings.json');
   try {
     const text = fs.readFileSync(filePath, 'utf8');
@@ -161,7 +174,7 @@ export function loadSettings(stateDir, pluginConfig = {}, backend) {
 
 export function saveSettings(stateDir, nextSettings, pluginConfig = {}, backend) {
   fs.mkdirSync(stateDir, { recursive: true });
-  const sanitized = sanitizeSettings(nextSettings, defaultSettings(pluginConfig, backend));
+  const sanitized = sanitizeSettings(nextSettings, stateDefaults(stateDir, pluginConfig, backend));
   const filePath = path.join(stateDir, 'settings.json');
   const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
   fs.writeFileSync(tmpPath, JSON.stringify(sanitized, null, 2) + '\n', { mode: 0o600 });

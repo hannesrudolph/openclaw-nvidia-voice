@@ -3,7 +3,7 @@ import { buildJsonPluginConfigSchema } from 'openclaw/plugin-sdk/plugin-entry';
 import { getToolPluginMetadata } from 'openclaw/plugin-sdk/tool-plugin';
 import { contract } from './contract.mjs';
 import { postProcessTranscript } from './postprocess.mjs';
-import { DEFAULT_MODEL, resolveStateDir } from './settings.mjs';
+import { resolveStateDir } from './settings.mjs';
 import { createWorkerManager } from './worker-manager.mjs';
 
 const configSchema = {
@@ -72,11 +72,12 @@ export function createPlugin({ managerFactory } = {}) {
         },
       });
 
+      const selectedModel = manager.getSettings().model;
       // Batch / voice-note / file audio transcription provider.
       api.registerMediaUnderstandingProvider({
         id: 'parakeet-local',
         capabilities: ['audio'],
-        defaultModels: { audio: DEFAULT_MODEL },
+        defaultModels: { audio: selectedModel },
         resolveAuth: () => ({
           kind: 'none',
           source: 'openclaw-parakeet loopback no-auth',
@@ -102,7 +103,7 @@ export function createPlugin({ managerFactory } = {}) {
         id: 'parakeet-local',
         label: 'NVIDIA Voice (Unofficial Beta)',
         aliases: ['parakeet', 'local-dictation'],
-        defaultModel: DEFAULT_MODEL,
+        defaultModel: selectedModel,
         isConfigured: () => Boolean(manager.getRealtimeEndpoint()),
         isConfiguredAsync: async () => {
           if (manager.getRealtimeEndpoint()) return true;

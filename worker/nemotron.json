@@ -1,9 +1,10 @@
 {
-  "id": "mlx-community/nemotron-labs-unified-asr-0.6b-8bit",
+  "id": "mlx-community/nemotron-3.5-asr-streaming-0.6b",
+  "label": "Nemotron 3.5 ASR Streaming 0.6B (BF16 · 40 locales)",
+  "approxSizeGb": 1.276,
+  "license": "NVIDIA Open Model License",
+  "languages": "40 language locales",
   "package": "mlx-audio[stt]==0.6.9",
-  "label": "Nemotron Labs Unified ASR 0.6B (8-bit · 25 languages)",
-  "approxSizeGb": 0.744,
-  "license": "OpenMDW 1.1",
   "alternatives": [
     {
       "id": "mlx-community/nemotron-3.5-asr-streaming-0.6b-8bit",
@@ -11,6 +12,13 @@
       "approxSizeGb": 0.756,
       "license": "NVIDIA Open Model License",
       "languages": "40 language locales"
+    },
+    {
+      "id": "mlx-community/nemotron-labs-unified-asr-0.6b-8bit",
+      "label": "Nemotron Labs Unified ASR 0.6B (8-bit · 25 languages)",
+      "approxSizeGb": 0.744,
+      "license": "OpenMDW 1.1",
+      "languages": "25 European languages"
     }
   ]
 }
