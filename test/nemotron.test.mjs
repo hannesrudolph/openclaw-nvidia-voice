@@ -3,17 +3,48 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { NEMOTRON_MODEL, NEMOTRON_PACKAGE, getModelCatalog, isAppleSilicon } from '../src/settings.mjs';
+import { NEMOTRON_MODEL, NEMOTRON_PACKAGE, getModelCatalog, isAppleSilicon, loadSettings, saveSettings } from '../src/settings.mjs';
 import { createWorkerManager } from '../src/worker-manager.mjs';
 
 const parakeet = 'mlx-community/parakeet-tdt-0.6b-v3';
 
-test('Nemotron is opt-in on MLX, never an ONNX or default model', () => {
-  assert.equal(getModelCatalog('mlx')[0].id, parakeet);
-  assert.equal(getModelCatalog('mlx').find(m => m.id === NEMOTRON_MODEL)?.license, 'OpenMDW 1.1');
-  const streaming = 'mlx-community/nemotron-3.5-asr-streaming-0.6b-8bit';
-  assert.equal(getModelCatalog('mlx').find(m => m.id === streaming)?.license, 'NVIDIA Open Model License');
-  for (const backend of ['onnx-cpu', 'onnx-cuda']) assert.ok(!getModelCatalog(backend).some(m => [NEMOTRON_MODEL, streaming].includes(m.id)));
+const standard = 'mlx-community/nemotron-3.5-asr-streaming-0.6b';
+const eightBit = `${standard}-8bit`;
+const unified = 'mlx-community/nemotron-labs-unified-asr-0.6b-8bit';
+
+test('recommend standard BF16 only on compatible MLX hosts', () => {
+  const mlx = getModelCatalog('mlx', 23);
+  assert.equal(NEMOTRON_MODEL, standard);
+  assert.equal(mlx[0].id, standard);
+  assert.deepEqual(mlx.filter(m => m.recommended).map(m => m.id), [standard]);
+  assert.equal(mlx[0].approxSizeGb, 1.276);
+  for (const id of [standard, eightBit]) {
+    assert.equal(mlx.find(m => m.id === id)?.license, 'NVIDIA Open Model License');
+  }
+  assert.equal(mlx.find(m => m.id === unified)?.license, 'OpenMDW 1.1');
+  assert.equal(getModelCatalog('mlx', 22)[0].id, parakeet);
+  for (const backend of ['onnx-cpu', 'onnx-cuda']) {
+    const catalog = getModelCatalog(backend);
+    assert.equal(catalog[0].id, 'nemo-parakeet-tdt-0.6b-v3');
+    assert.ok(!catalog.some(m => m.id.includes('nemotron')));
+  }
+});
+
+test('fresh selection is read-only; saved and configured choices outrank the old implicit cache', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dictation-default-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  assert.equal(loadSettings(dir, {}, 'mlx').model, standard);
+  assert.deepEqual(fs.readdirSync(dir), []);
+  const cache = path.join(dir, 'hf-cache/hub/models--mlx-community--parakeet-tdt-0.6b-v3');
+  fs.mkdirSync(cache, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'settings.json'), '{"autoStart":false}');
+  assert.equal(loadSettings(dir, {}, 'mlx').model, parakeet);
+  assert.equal(loadSettings(dir, {}, 'onnx-cpu').model, 'nemo-parakeet-tdt-0.6b-v3');
+  assert.equal(loadSettings(dir, { model: standard }, 'mlx').model, standard);
+  for (const model of [parakeet, standard, eightBit, unified, '/local/model']) {
+    saveSettings(dir, { model }, {}, 'mlx');
+    assert.equal(loadSettings(dir, { model: 'other' }, 'mlx').model, model);
+  }
 });
 
 test('optional setup and cached switches preserve the existing Parakeet interpreter', { skip: !isAppleSilicon() }, async t => {

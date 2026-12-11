@@ -2,7 +2,9 @@
 
 [Open NVIDIA Voice setup](/plugin?plugin=openclaw-parakeet&id=parakeet) (installed Control UI, gateway at the site root).
 
-**After installing the plugin:** open **Pages → NVIDIA Voice (Unofficial Beta)** and choose **Download & Activate**. On gateways with a URL prefix, use that menu rather than the link above. The listing’s **Settings** button is for advanced configuration, not setup.
+**Chat dictation:** On gateways that disclose and support both install actions, a fresh, enabled **Install** replaces the chat microphone provider with NVIDIA Voice and authorizes a one-time background download of the local runtime and selected model. You can close the page. **Selected does not mean ready:** wait for the worker to load the matching model before dictating. Install does not change Live Talk or batch audio. Provider selection alone, updates and ordinary restarts do not authorize downloads.
+
+**Older gateways or recovery:** If Install did not offer runtime and model setup, or preparation failed or was interrupted, open **Pages → NVIDIA Voice (Unofficial Beta)** and choose **Download & Activate**. This manual action also changes batch audio routing. On gateways with a URL prefix, use that menu rather than the link above. The listing’s **Settings** button is for advanced configuration, not setup.
 
 > **Independent community plugin, not an NVIDIA product.** This beta is not affiliated with, endorsed by, or sponsored by NVIDIA Corporation. The icon is original community artwork. NVIDIA released the underlying Parakeet and Nemotron speech models; the plugin runs them locally in OpenClaw.
 
@@ -22,7 +24,7 @@ Review the source before using this alternative. On current OpenClaw versions `-
 openclaw plugins install git:https://github.com/hannesrudolph/openclaw-nvidia-voice@v1.0.0-beta.6 --force
 ```
 
-On a supported gateway with enough RAM and disk, network access for downloads, and permission to change configuration, **Download & Activate** is the single setup action. Keep the setup page open: once the worker is ready, that click selects the local model for this gateway’s chat microphone and batch audio. If you leave during the download, setup continues without changing routing; return and choose **Use for dictation**. A gateway with the selected model and runtime already installed can use that button without repeating setup. If the gateway configuration changes in the meantime, review the new routing before activating. Installation and any browser microphone permission prompt are separate. In a chat, click **Dictation**, speak, then **Stop and keep text** to leave the transcript as an unsent draft.
+For manual setup on a supported gateway with enough RAM and disk, network access for downloads, and permission to change configuration, **Download & Activate** is the single setup action. Keep the setup page open: once the worker is ready, that click selects the local model for this gateway’s chat microphone and batch audio. If you leave during the download, setup continues without changing routing; return and choose **Use for dictation**. A gateway with the selected model and runtime already installed can use that button without repeating setup. If the gateway configuration changes in the meantime, review the new routing before activating. Installation and any browser microphone permission prompt are separate. In a chat, click **Dictation**, speak, then **Stop and keep text** to leave the transcript as an unsent draft.
 
 ## Moving from Parakeet Local Dictation
 
@@ -51,11 +53,13 @@ If the Gateway reports `missing-openclaw-peer-link`, the plugin could not load a
 4. **Power-user local model paths.** Pick **Custom local path…** under Dictation Settings to point directly at a local Parakeet model directory on disk without re-downloading.
 5. **Local transcription.** With this provider selected, the gateway transcribes audio locally and does not fall back silently to cloud STT. A remote browser still sends microphone audio to your gateway. Switch between the local worker and any other configured transcription provider directly from the plugin page.
 
-## Optional: Nemotron ASR models on Apple Silicon
+## Nemotron ASR on Apple Silicon
 
-Parakeet v3 remains the default. To try Nemotron on an Apple Silicon Mac (macOS 14+ for the MLX wheels), open **NVIDIA Voice (Unofficial Beta) → Dictation Settings**, select **Nemotron Labs Unified ASR 0.6B (8-bit · 25 languages)** and **Save changes**. Then click **Download & Activate**. This also works on an existing install: setup adds a separate `venv-nemotron` environment under the plugin’s state directory, leaving the original `venv` and cached Parakeet weights intact. To switch back, select Parakeet and save. Changing models stops the shared worker, so finish any active recording first.
+Fresh installs on Apple Silicon (macOS 14+) select [Nemotron 3.5 ASR Streaming 0.6B, BF16](https://huggingface.co/mlx-community/nemotron-3.5-asr-streaming-0.6b) by default. On gateways without install-time preparation, choose **Download & Activate** to install the runtime and weights. If preparation fails, check the setup log and free disk space, restore network access, then retry from the NVIDIA Voice page. Restarting the gateway does not retry downloads. Upgrades keep your saved selection, configured model, or previously cached implicit Parakeet v3 default.
 
-The same Apple Silicon selector also offers [Nemotron 3.5 ASR Streaming 0.6B (8-bit)](https://huggingface.co/mlx-community/nemotron-3.5-asr-streaming-0.6b-8bit), a separate NVIDIA checkpoint covering 40 language locales (756 MB of weights, [NVIDIA Open Model License](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/)). Both options use the same isolated runtime. Live dictation currently transcribes buffered segments; it does not expose the model’s native streaming latency.
+The standard checkpoint has **1.276 GB** of weights; the [8-bit alternative](https://huggingface.co/mlx-community/nemotron-3.5-asr-streaming-0.6b-8bit) has **756 MB** (decimal). Both are MLX community conversions of [NVIDIA’s Nemotron 3.5 ASR Streaming](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b), cover 40 language locales and use the [NVIDIA Open Model License](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/).
+
+To switch, finish any recording, choose a model under **Dictation Settings**, then **Save changes** and, if needed, **Download & Activate**. Nemotron models share `venv-nemotron` under the plugin state directory. Parakeet v2 and v3 remain selectable with their own `venv` and cached weights. Changing models stops the shared worker.
 
 The [MLX community conversion](https://huggingface.co/mlx-community/nemotron-labs-unified-asr-0.6b-8bit) of [NVIDIA’s unified ASR model](https://huggingface.co/nvidia/nemotron-labs-unified-asr-0.6b) has **744 MB (decimal) of weights**, plus tokenizer/config files and the separate `mlx-audio` runtime (about 535 MiB installed in a clean Python 3.12 environment on macOS 27; dependencies and package caches vary). Linear and embedding weights are 8-bit; other weights are bfloat16. This model uses the [OpenMDW License Agreement 1.1](https://huggingface.co/mlx-community/nemotron-labs-unified-asr-0.6b-8bit/blob/main/LICENSE.md), **not** Parakeet’s CC-BY-4.0 license. The plugin downloads weights during setup rather than bundling them.
 
@@ -65,17 +69,17 @@ Nemotron handles batch audio and the existing dictation WebSocket: audio is norm
 
 This plugin runs community-exported weights of the open **FastConformer-TDT** automatic speech recognition models originally published by NVIDIA under CC-BY-4.0:
 
-- **[`nvidia/parakeet-tdt-0.6b-v3`](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3)** (default) — 600M-parameter multilingual ASR model trained on the [Granary](https://huggingface.co/datasets/nvidia/Granary) corpus, automatically detecting and transcribing **25 European languages** without language prompting (Bulgarian, Croatian, Czech, Danish, Dutch, English, Estonian, Finnish, French, German, Greek, Hungarian, Italian, Latvian, Lithuanian, Maltese, Polish, Portuguese, Romanian, Slovak, Slovenian, Spanish, Swedish, Russian, and Ukrainian).
+- **[`nvidia/parakeet-tdt-0.6b-v3`](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3)** (ONNX default) — 600M-parameter multilingual ASR model trained on the [Granary](https://huggingface.co/datasets/nvidia/Granary) corpus, automatically detecting and transcribing **25 European languages** without language prompting (Bulgarian, Croatian, Czech, Danish, Dutch, English, Estonian, Finnish, French, German, Greek, Hungarian, Italian, Latvian, Lithuanian, Maltese, Polish, Portuguese, Romanian, Slovak, Slovenian, Spanish, Swedish, Russian, and Ukrainian).
 - **[`nvidia/parakeet-tdt-0.6b-v2`](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2)** (selectable in Dictation Settings) — English-only 600M-parameter model.
 - Automatic punctuation and capitalization out of the box, permissive [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/legalcode.en) weights, and published [Technical Report](https://arxiv.org/abs/2509.14128).
 
-### What gets downloaded
+## What gets downloaded
 
 Depending on your hardware, the plugin automatically selects the matching pre-exported weights from Hugging Face (or loads a local model directory you specify):
 
 | Platform / Hardware | Runtime Backend | Default Model Weights | Approx. Download |
 | --- | --- | --- | --- |
-| macOS Apple Silicon (`arm64`) | `parakeet-mlx` (Apple Silicon GPU) | [`mlx-community/parakeet-tdt-0.6b-v3`](https://huggingface.co/mlx-community/parakeet-tdt-0.6b-v3) | ~2.5 GB |
+| macOS 14+ Apple Silicon (`arm64`) | `mlx-audio` (Apple Silicon GPU) | [`mlx-community/nemotron-3.5-asr-streaming-0.6b`](https://huggingface.co/mlx-community/nemotron-3.5-asr-streaming-0.6b) | ~1.28 GB |
 | Windows & Linux with CUDA GPU | `onnx-asr` (ONNX Runtime CUDA, CPU fallback) | [`istupakov/parakeet-tdt-0.6b-v3-onnx`](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx) (`int8`) | ~640 MB |
 | Windows, Linux & Intel Mac (CPU) | `onnx-asr` (ONNX Runtime CPU) | [`istupakov/parakeet-tdt-0.6b-v3-onnx`](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx) (`int8`) | ~640 MB |
 
@@ -111,5 +115,6 @@ This release is **1.0.0-beta.6**. Please report issues or hardware/platform feed
 
 - Plugin code: MIT
 - Parakeet TDT 0.6B v2 & v3 model weights: [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/legalcode.en) (originally released by NVIDIA)
+- Nemotron 3.5 ASR Streaming 0.6B weights (BF16 and 8-bit): [NVIDIA Open Model License](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/) (NVIDIA; MLX conversions by the community)
 - Nemotron Labs Unified ASR 0.6B model weights: [OpenMDW 1.1](https://huggingface.co/mlx-community/nemotron-labs-unified-asr-0.6b-8bit/blob/main/LICENSE.md) (NVIDIA; MLX conversion by the community)
 - All third-party product names and trademarks belong to their respective owners.

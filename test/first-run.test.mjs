@@ -105,3 +105,13 @@ test('terminal setup error is shown and never patches the gateway', async t => {
   assert.ok(root.find('Setup failed: insufficient disk space'));
   assert.deepEqual(f.calls, ['setup']); page.dispose();
 });
+
+test('a ready chat-only install does not imply batch activation or prompt another setup', async t => {
+  const f = await fixture(t, { installed: true, ready: true });
+  f.g.config.talk.transcription.provider = 'parakeet-local';
+  const { root, page } = await f.mount();
+  assert.ok(root.find('Active for chat dictation'));
+  assert.ok(root.button('Also use for batch audio'));
+  assert.deepEqual(f.calls, []);
+  page.dispose();
+});

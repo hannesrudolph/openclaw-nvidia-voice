@@ -210,11 +210,12 @@ import path from "node:path";
 
 // worker/nemotron.json
 var nemotron_default = {
-  id: "mlx-community/nemotron-labs-unified-asr-0.6b-8bit",
+  id: "mlx-community/nemotron-3.5-asr-streaming-0.6b",
+  label: "Nemotron 3.5 ASR Streaming 0.6B (BF16 \xB7 40 locales)",
+  approxSizeGb: 1.276,
+  license: "NVIDIA Open Model License",
+  languages: "40 language locales",
   package: "mlx-audio[stt]==0.6.9",
-  label: "Nemotron Labs Unified ASR 0.6B (8-bit \xB7 25 languages)",
-  approxSizeGb: 0.744,
-  license: "OpenMDW 1.1",
   alternatives: [
     {
       id: "mlx-community/nemotron-3.5-asr-streaming-0.6b-8bit",
@@ -222,6 +223,13 @@ var nemotron_default = {
       approxSizeGb: 0.756,
       license: "NVIDIA Open Model License",
       languages: "40 language locales"
+    },
+    {
+      id: "mlx-community/nemotron-labs-unified-asr-0.6b-8bit",
+      label: "Nemotron Labs Unified ASR 0.6B (8-bit \xB7 25 languages)",
+      approxSizeGb: 0.744,
+      license: "OpenMDW 1.1",
+      languages: "25 European languages"
     }
   ]
 };
@@ -229,14 +237,17 @@ var nemotron_default = {
 // src/settings.mjs
 var NEMOTRON_MODEL = nemotron_default.id;
 var isNemotronModel = (id) => id === nemotron_default.id || nemotron_default.alternatives.some((model) => model.id === id);
-var NEMOTRON_PACKAGE = nemotron_default.package;
+var LEGACY_MLX_MODEL = "mlx-community/parakeet-tdt-0.6b-v3";
+var { package: NEMOTRON_PACKAGE, alternatives, ...standard } = nemotron_default;
 var MLX_MODEL_CATALOG = [
+  { ...standard, runtime: "mlx-audio", recommended: true },
+  ...alternatives.map((model) => ({ ...model, runtime: "mlx-audio", recommended: false })),
   {
-    id: "mlx-community/parakeet-tdt-0.6b-v3",
+    id: LEGACY_MLX_MODEL,
     label: "Parakeet TDT 0.6B v3 (Multilingual \xB7 25 languages)",
     approxSizeGb: 2.51,
     languages: "25 European languages + English",
-    recommended: true
+    recommended: false
   },
   {
     id: "mlx-community/parakeet-tdt-0.6b-v2",
@@ -244,17 +255,7 @@ var MLX_MODEL_CATALOG = [
     approxSizeGb: 2.47,
     languages: "English",
     recommended: false
-  },
-  {
-    id: nemotron_default.id,
-    label: nemotron_default.label,
-    approxSizeGb: nemotron_default.approxSizeGb,
-    license: nemotron_default.license,
-    runtime: "mlx-audio",
-    languages: "25 European languages",
-    recommended: false
-  },
-  ...nemotron_default.alternatives.map((model) => ({ ...model, runtime: "mlx-audio", recommended: false }))
+  }
 ];
 var ONNX_MODEL_CATALOG = [
   {
@@ -275,8 +276,12 @@ var ONNX_MODEL_CATALOG = [
 function isAppleSilicon(platform = process.platform, arch = process.arch) {
   return platform === "darwin" && arch === "arm64";
 }
-function getModelCatalog(backend = isAppleSilicon() ? "mlx" : "onnx-cpu") {
-  return backend === "mlx" ? MLX_MODEL_CATALOG : ONNX_MODEL_CATALOG;
+function getModelCatalog(backend = isAppleSilicon() ? "mlx" : "onnx-cpu", darwinMajor = isAppleSilicon() ? parseInt(os.release(), 10) : void 0) {
+  if (backend !== "mlx") return ONNX_MODEL_CATALOG;
+  if (darwinMajor < 23) {
+    return MLX_MODEL_CATALOG.filter((m) => !isNemotronModel(m.id)).map((m) => ({ ...m, recommended: m.id === LEGACY_MLX_MODEL }));
+  }
+  return MLX_MODEL_CATALOG;
 }
 var MODEL_CATALOG = getModelCatalog();
 var DEFAULT_MODEL = MODEL_CATALOG[0].id;
@@ -335,8 +340,15 @@ function sanitizeSettings(raw, fallback) {
   const providerBackup = obj.providerBackup && typeof obj.providerBackup === "object" ? obj.providerBackup : base.providerBackup;
   return { model, autoStart, cleanup, dictionary, providerBackup };
 }
-function loadSettings(stateDir, pluginConfig = {}, backend) {
+function stateDefaults(stateDir, pluginConfig, backend) {
   const fallback = defaultSettings(pluginConfig, backend);
+  if (fallback.model !== NEMOTRON_MODEL || typeof pluginConfig?.model === "string" && pluginConfig.model.trim()) return fallback;
+  const legacyCache = path.join(stateDir, "hf-cache", "hub", `models--${LEGACY_MLX_MODEL.replace("/", "--")}`);
+  if (fs.existsSync(legacyCache)) fallback.model = LEGACY_MLX_MODEL;
+  return fallback;
+}
+function loadSettings(stateDir, pluginConfig = {}, backend) {
+  const fallback = stateDefaults(stateDir, pluginConfig, backend);
   const filePath = path.join(stateDir, "settings.json");
   try {
     const text = fs.readFileSync(filePath, "utf8");
@@ -347,7 +359,7 @@ function loadSettings(stateDir, pluginConfig = {}, backend) {
 }
 function saveSettings(stateDir, nextSettings, pluginConfig = {}, backend) {
   fs.mkdirSync(stateDir, { recursive: true });
-  const sanitized = sanitizeSettings(nextSettings, defaultSettings(pluginConfig, backend));
+  const sanitized = sanitizeSettings(nextSettings, stateDefaults(stateDir, pluginConfig, backend));
   const filePath = path.join(stateDir, "settings.json");
   const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
   fs.writeFileSync(tmpPath, JSON.stringify(sanitized, null, 2) + "\n", { mode: 384 });
@@ -1447,11 +1459,85 @@ function createWorkerManager({ stateDir, pluginConfig = {}, onChange = () => {
   };
 }
 
+// src/install.mjs
+async function prepareDictationInstall(manager, stillApproved = () => true) {
+  const { settings: { model, autoStart }, installed, host, setup } = await manager.getStatus();
+  if (!stillApproved()) return;
+  if (!autoStart) throw new Error("Automatic worker start is disabled. Start NVIDIA Voice manually.");
+  if (installed && !setup.running) {
+    await manager.startWorker({ waitForReady: true });
+  } else {
+    if (!host.supported) throw new Error(`Unsupported platform: ${host.platform}/${host.arch}.`);
+    if (!host.enoughDisk) throw new Error(`NVIDIA Voice requires ${host.minDiskGb} GiB free disk space.`);
+    if (!host.enoughRam) throw new Error(`NVIDIA Voice requires ${host.minRamGb} GiB RAM.`);
+    await manager.runSetup({ model });
+  }
+  const status = await manager.getStatus();
+  if (!status.installed || !status.worker.ready || status.settings.model !== model || status.worker.model !== resolveModelPath(model)) {
+    throw new Error(status.worker.error || `NVIDIA Voice is not ready for ${model}. Check the setup log.`);
+  }
+  return model;
+}
+var pluginId = "openclaw-parakeet";
+var provider = "parakeet-local";
+var pending = /* @__PURE__ */ new Set();
+function matchesRequest(request, version) {
+  return request && typeof request === "object" && !Array.isArray(request) && Object.keys(request).length === 3 && request.provider === provider && typeof request.id === "string" && request.id.trim() && typeof version === "string" && version.trim() && request.version === version;
+}
+function selected(config) {
+  const plugins = config?.plugins;
+  const entry = plugins?.entries?.[pluginId];
+  return entry?.enabled === true && plugins.enabled !== false && !plugins.deny?.includes(pluginId) && (!plugins.allow?.length || plugins.allow.includes(pluginId)) && entry.config?.autoStart !== false && config.talk?.transcription?.provider === provider;
+}
+async function consumeDictationInstall(api, manager, isCurrent) {
+  const request = api.pluginConfig?.dictationInstallRequest;
+  if (!matchesRequest(request, api.version) || !api.runtime?.config?.mutateConfigFile) return;
+  const { id } = request;
+  if (pending.has(id)) return;
+  pending.add(id);
+  try {
+    await claimAndPrepare(api, manager, isCurrent, id);
+  } finally {
+    pending.delete(id);
+  }
+}
+async function claimAndPrepare(api, manager, isCurrent, id) {
+  const superseded = new Error("Dictation install request no longer current");
+  let receipt;
+  try {
+    receipt = await api.runtime.config.mutateConfigFile({
+      afterWrite: { mode: "none", reason: "Consume NVIDIA Voice setup request without restarting the worker service" },
+      mutate(draft) {
+        const config = draft.plugins?.entries?.[pluginId]?.config;
+        const live = config?.dictationInstallRequest;
+        if (!isCurrent() || !matchesRequest(live, api.version) || live.id !== id) throw superseded;
+        delete config.dictationInstallRequest;
+        return selected(draft) && selected(api.config) && manager.getSettings().autoStart;
+      }
+    });
+  } catch (error) {
+    if (error === superseded) return;
+    throw error;
+  }
+  if (receipt.result !== true || !isCurrent() || !selected(receipt.nextConfig)) return;
+  await prepareDictationInstall(manager, () => isCurrent() && selected(api.runtime.config.current()));
+}
+
 // src/index.mjs
 var configSchema = {
   type: "object",
   additionalProperties: false,
   properties: {
+    dictationInstallRequest: {
+      type: "object",
+      additionalProperties: false,
+      required: ["id", "provider", "version"],
+      properties: {
+        id: { type: "string", pattern: "\\S" },
+        provider: { type: "string", pattern: "\\S" },
+        version: { type: "string", pattern: "\\S" }
+      }
+    },
     stateDir: { type: "string", minLength: 1, pattern: "^/" },
     model: { type: "string" },
     autoStart: { type: "boolean", default: true },
@@ -1474,7 +1560,7 @@ function createPlugin({ managerFactory } = {}) {
   const feature = defineFeaturePlugin({
     contract,
     name: "NVIDIA Voice (Unofficial Beta)",
-    description: "Local speech-to-text. After install on an eligible gateway: Pages \u2192 NVIDIA Voice (Unofficial Beta) \u2192 Download & Activate. Independent community plugin; not affiliated with NVIDIA.",
+    description: "Local speech-to-text. On supported gateways, Install selects chat dictation and downloads the runtime and model. Older gateways or recovery: Pages \u2192 NVIDIA Voice \u2192 Download & Activate. Independent community plugin; not affiliated with NVIDIA.",
     setup(api, events) {
       const pluginConfig = api.pluginConfig || {};
       const stateDir = resolveStateDir(pluginConfig);
@@ -1489,9 +1575,17 @@ function createPlugin({ managerFactory } = {}) {
         const [status, backup] = await Promise.all([manager.getStatus(), backups().lookup("previous")]);
         return { ...status, settings: { ...status.settings, providerBackup: backup ?? null } };
       }
+      let generation = 0;
       api.registerService({
         id: "openclaw-parakeet:worker",
         start() {
+          const run = generation;
+          if (pluginConfig.dictationInstallRequest !== void 0) {
+            consumeDictationInstall(api, manager, () => run === generation).catch((error) => {
+              api.logger?.warn?.(`NVIDIA Voice install setup failed: ${error.message}. Retry from Pages \u2192 NVIDIA Voice.`);
+            });
+            return;
+          }
           const current = manager.getSettings();
           if (current.autoStart && manager.isVenvInstalled() && manager.isModelCached(current.model)) {
             manager.startWorker({ waitForReady: false }).catch((err) => {
@@ -1502,13 +1596,15 @@ function createPlugin({ managerFactory } = {}) {
           }
         },
         async stop() {
+          generation++;
           await manager.stopWorker();
         }
       });
+      const selectedModel = manager.getSettings().model;
       api.registerMediaUnderstandingProvider({
         id: "parakeet-local",
         capabilities: ["audio"],
-        defaultModels: { audio: DEFAULT_MODEL },
+        defaultModels: { audio: selectedModel },
         resolveAuth: () => ({
           kind: "none",
           source: "openclaw-parakeet loopback no-auth"
@@ -1532,7 +1628,7 @@ function createPlugin({ managerFactory } = {}) {
         id: "parakeet-local",
         label: "NVIDIA Voice (Unofficial Beta)",
         aliases: ["parakeet", "local-dictation"],
-        defaultModel: DEFAULT_MODEL,
+        defaultModel: selectedModel,
         isConfigured: () => Boolean(manager.getRealtimeEndpoint()),
         isConfiguredAsync: async () => {
           if (manager.getRealtimeEndpoint()) return true;

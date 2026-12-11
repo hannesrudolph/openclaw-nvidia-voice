@@ -109,9 +109,10 @@ async function workerFixture(t, { ready: initialReady = false, announceSession =
     id: plugin.id,
     pluginConfig: { stateDir, model },
     registerService() {},
-    registerMediaUnderstandingProvider() {},
+    registerMediaUnderstandingProvider(provider) { assert.equal(provider.defaultModels.audio, model); },
     registerRealtimeTranscriptionProvider(factory) {
       const provider = factory({ createRealtimeTranscriptionWebSocketSession });
+      assert.equal(provider.defaultModel, model);
       newSession = () => {
         const candidate = provider.createSession({ onTranscript: text => transcripts.push(text), onError: error => errors.push(error.message) });
         sessions.add(candidate);
@@ -308,6 +309,7 @@ test('gateways sharing an installed runtime reuse it but never share routing bac
   function gateway() {
     const rows = new Map(); const actions = new Map();
     const feature = createPlugin({ managerFactory: () => ({
+      getSettings: () => shared.settings,
       getStatus: async () => shared,
       startWorker: async () => { starts++; shared.worker.ready = true; },
       runSetup: () => assert.fail('A cached model must not run setup'),
@@ -331,4 +333,24 @@ test('gateways sharing an installed runtime reuse it but never share routing bac
   await b('record_provider_backup', { backupJson: null });
   assert.deepEqual((await a('status')).settings.providerBackup, backup);
   assert.deepEqual(shared.settings.providerBackup, { talkProvider: 'legacy-unscoped' });
+});
+
+test('service startup without install approval never prepares a missing model', async () => {
+  let service;
+  const feature = createPlugin({ managerFactory: () => ({
+    getSettings: () => ({ autoStart: true, model: 'saved' }),
+    isVenvInstalled: () => true,
+    isModelCached: () => false,
+    runSetup: () => assert.fail('unapproved setup'),
+    startWorker: () => assert.fail('missing model'),
+    stopWorker: async () => {},
+  }) });
+  feature.register({ id: feature.id,
+    registerService(value) { service = value; },
+    registerMediaUnderstandingProvider() {}, registerRealtimeTranscriptionProvider() {},
+    session: { controls: { registerSessionAction() {} } },
+  });
+  await service.start();
+  await service.stop();
+  await service.start();
 });
