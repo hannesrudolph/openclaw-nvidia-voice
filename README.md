@@ -2,7 +2,7 @@
 
 [Open NVIDIA Voice setup](/plugin?plugin=openclaw-parakeet&id=parakeet) (installed Control UI, gateway at the site root).
 
-**Chat dictation:** On OpenClaw versions that support `contracts.selectDictationOnInstall`, a fresh, enabled install selects NVIDIA Voice for the chat microphone, replacing the previous dictation provider. Installation alone does not download a model or change Live Talk or batch audio. Updates and restarts leave your provider choice alone.
+**Chat dictation:** On OpenClaw versions that support `contracts.selectDictationOnInstall`, a fresh, enabled install selects NVIDIA Voice for the chat microphone, replacing the previous dictation provider. **Selected does not mean ready:** the matching model and runtime must be installed and the local worker must be ready. This draft does not yet receive download approval from the gateway. Selection does not change Live Talk or batch audio. Updates and restarts leave your provider choice alone.
 
 **To prepare a model or activate on an older gateway:** open **Pages → NVIDIA Voice (Unofficial Beta)** and choose **Download & Activate**. On gateways with a URL prefix, use that menu rather than the link above. The listing’s **Settings** button is for advanced configuration, not setup.
 
@@ -55,7 +55,7 @@ If the Gateway reports `missing-openclaw-peer-link`, the plugin could not load a
 
 ## Nemotron ASR on Apple Silicon
 
-Fresh installs on Apple Silicon (macOS 14+) select [Nemotron 3.5 ASR Streaming 0.6B, BF16](https://huggingface.co/mlx-community/nemotron-3.5-asr-streaming-0.6b) by default. **Installing the plugin does not download a model.** Choose **Download & Activate** to install the runtime and weights. Upgrades keep your saved selection, configured model, or previously cached implicit Parakeet v3 default.
+Fresh installs on Apple Silicon (macOS 14+) select [Nemotron 3.5 ASR Streaming 0.6B, BF16](https://huggingface.co/mlx-community/nemotron-3.5-asr-streaming-0.6b) by default. On gateways without install-time preparation, choose **Download & Activate** to install the runtime and weights. If preparation fails, check the setup log and free disk space, restore network access, then retry from the NVIDIA Voice page. Restarting the gateway does not retry downloads. Upgrades keep your saved selection, configured model, or previously cached implicit Parakeet v3 default.
 
 The standard checkpoint has **1.276 GB** of weights; the [8-bit alternative](https://huggingface.co/mlx-community/nemotron-3.5-asr-streaming-0.6b-8bit) has **756 MB** (decimal). Both are MLX community conversions of [NVIDIA’s Nemotron 3.5 ASR Streaming](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b), cover 40 language locales and use the [NVIDIA Open Model License](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/).
 

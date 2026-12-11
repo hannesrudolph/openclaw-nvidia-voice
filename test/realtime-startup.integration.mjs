@@ -334,3 +334,23 @@ test('gateways sharing an installed runtime reuse it but never share routing bac
   assert.deepEqual((await a('status')).settings.providerBackup, backup);
   assert.deepEqual(shared.settings.providerBackup, { talkProvider: 'legacy-unscoped' });
 });
+
+test('service startup without install approval never prepares a missing model', async () => {
+  let service;
+  const feature = createPlugin({ managerFactory: () => ({
+    getSettings: () => ({ autoStart: true, model: 'saved' }),
+    isVenvInstalled: () => true,
+    isModelCached: () => false,
+    runSetup: () => assert.fail('unapproved setup'),
+    startWorker: () => assert.fail('missing model'),
+    stopWorker: async () => {},
+  }) });
+  feature.register({ id: feature.id,
+    registerService(value) { service = value; },
+    registerMediaUnderstandingProvider() {}, registerRealtimeTranscriptionProvider() {},
+    session: { controls: { registerSessionAction() {} } },
+  });
+  await service.start();
+  await service.stop();
+  await service.start();
+});
