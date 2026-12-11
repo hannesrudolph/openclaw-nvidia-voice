@@ -1459,11 +1459,85 @@ function createWorkerManager({ stateDir, pluginConfig = {}, onChange = () => {
   };
 }
 
+// src/install.mjs
+async function prepareDictationInstall(manager, stillApproved = () => true) {
+  const { settings: { model, autoStart }, installed, host, setup } = await manager.getStatus();
+  if (!stillApproved()) return;
+  if (!autoStart) throw new Error("Automatic worker start is disabled. Start NVIDIA Voice manually.");
+  if (installed && !setup.running) {
+    await manager.startWorker({ waitForReady: true });
+  } else {
+    if (!host.supported) throw new Error(`Unsupported platform: ${host.platform}/${host.arch}.`);
+    if (!host.enoughDisk) throw new Error(`NVIDIA Voice requires ${host.minDiskGb} GiB free disk space.`);
+    if (!host.enoughRam) throw new Error(`NVIDIA Voice requires ${host.minRamGb} GiB RAM.`);
+    await manager.runSetup({ model });
+  }
+  const status = await manager.getStatus();
+  if (!status.installed || !status.worker.ready || status.settings.model !== model || status.worker.model !== resolveModelPath(model)) {
+    throw new Error(status.worker.error || `NVIDIA Voice is not ready for ${model}. Check the setup log.`);
+  }
+  return model;
+}
+var pluginId = "openclaw-parakeet";
+var provider = "parakeet-local";
+var pending = /* @__PURE__ */ new Set();
+function matchesRequest(request, version) {
+  return request && typeof request === "object" && !Array.isArray(request) && Object.keys(request).length === 3 && request.provider === provider && typeof request.id === "string" && request.id.trim() && typeof version === "string" && version.trim() && request.version === version;
+}
+function selected(config) {
+  const plugins = config?.plugins;
+  const entry = plugins?.entries?.[pluginId];
+  return entry?.enabled === true && plugins.enabled !== false && !plugins.deny?.includes(pluginId) && (!plugins.allow?.length || plugins.allow.includes(pluginId)) && entry.config?.autoStart !== false && config.talk?.transcription?.provider === provider;
+}
+async function consumeDictationInstall(api, manager, isCurrent) {
+  const request = api.pluginConfig?.dictationInstallRequest;
+  if (!matchesRequest(request, api.version) || !api.runtime?.config?.mutateConfigFile) return;
+  const { id } = request;
+  if (pending.has(id)) return;
+  pending.add(id);
+  try {
+    await claimAndPrepare(api, manager, isCurrent, id);
+  } finally {
+    pending.delete(id);
+  }
+}
+async function claimAndPrepare(api, manager, isCurrent, id) {
+  const superseded = new Error("Dictation install request no longer current");
+  let receipt;
+  try {
+    receipt = await api.runtime.config.mutateConfigFile({
+      afterWrite: { mode: "none", reason: "Consume NVIDIA Voice setup request without restarting the worker service" },
+      mutate(draft) {
+        const config = draft.plugins?.entries?.[pluginId]?.config;
+        const live = config?.dictationInstallRequest;
+        if (!isCurrent() || !matchesRequest(live, api.version) || live.id !== id) throw superseded;
+        delete config.dictationInstallRequest;
+        return selected(draft) && selected(api.config) && manager.getSettings().autoStart;
+      }
+    });
+  } catch (error) {
+    if (error === superseded) return;
+    throw error;
+  }
+  if (receipt.result !== true || !isCurrent() || !selected(receipt.nextConfig)) return;
+  await prepareDictationInstall(manager, () => isCurrent() && selected(api.runtime.config.current()));
+}
+
 // src/index.mjs
 var configSchema = {
   type: "object",
   additionalProperties: false,
   properties: {
+    dictationInstallRequest: {
+      type: "object",
+      additionalProperties: false,
+      required: ["id", "provider", "version"],
+      properties: {
+        id: { type: "string", pattern: "\\S" },
+        provider: { type: "string", pattern: "\\S" },
+        version: { type: "string", pattern: "\\S" }
+      }
+    },
     stateDir: { type: "string", minLength: 1, pattern: "^/" },
     model: { type: "string" },
     autoStart: { type: "boolean", default: true },
@@ -1486,7 +1560,7 @@ function createPlugin({ managerFactory } = {}) {
   const feature = defineFeaturePlugin({
     contract,
     name: "NVIDIA Voice (Unofficial Beta)",
-    description: "Local speech-to-text. After install on an eligible gateway: Pages \u2192 NVIDIA Voice (Unofficial Beta) \u2192 Download & Activate. Independent community plugin; not affiliated with NVIDIA.",
+    description: "Local speech-to-text. On supported gateways, Install selects chat dictation and downloads the runtime and model. Older gateways or recovery: Pages \u2192 NVIDIA Voice \u2192 Download & Activate. Independent community plugin; not affiliated with NVIDIA.",
     setup(api, events) {
       const pluginConfig = api.pluginConfig || {};
       const stateDir = resolveStateDir(pluginConfig);
@@ -1501,9 +1575,17 @@ function createPlugin({ managerFactory } = {}) {
         const [status, backup] = await Promise.all([manager.getStatus(), backups().lookup("previous")]);
         return { ...status, settings: { ...status.settings, providerBackup: backup ?? null } };
       }
+      let generation = 0;
       api.registerService({
         id: "openclaw-parakeet:worker",
         start() {
+          const run = generation;
+          if (pluginConfig.dictationInstallRequest !== void 0) {
+            consumeDictationInstall(api, manager, () => run === generation).catch((error) => {
+              api.logger?.warn?.(`NVIDIA Voice install setup failed: ${error.message}. Retry from Pages \u2192 NVIDIA Voice.`);
+            });
+            return;
+          }
           const current = manager.getSettings();
           if (current.autoStart && manager.isVenvInstalled() && manager.isModelCached(current.model)) {
             manager.startWorker({ waitForReady: false }).catch((err) => {
@@ -1514,6 +1596,7 @@ function createPlugin({ managerFactory } = {}) {
           }
         },
         async stop() {
+          generation++;
           await manager.stopWorker();
         }
       });

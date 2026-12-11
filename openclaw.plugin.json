@@ -1,7 +1,7 @@
 {
   "id": "openclaw-parakeet",
   "name": "NVIDIA Voice (Unofficial Beta)",
-  "description": "Local speech-to-text. After install on an eligible gateway: Pages → NVIDIA Voice (Unofficial Beta) → Download & Activate. Independent community plugin; not affiliated with NVIDIA.",
+  "description": "Local speech-to-text. On supported gateways, Install selects chat dictation and downloads the runtime and model. Older gateways or recovery: Pages → NVIDIA Voice → Download & Activate. Independent community plugin; not affiliated with NVIDIA.",
   "version": "1.0.0-beta.6",
   "categories": [
     "voice"
@@ -17,6 +17,29 @@
     "type": "object",
     "additionalProperties": false,
     "properties": {
+      "dictationInstallRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "provider",
+          "version"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "provider": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "version": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        }
+      },
       "stateDir": {
         "type": "string",
         "minLength": 1,
@@ -50,7 +73,7 @@
     },
     "autoStart": {
       "label": "Start local worker automatically when installed",
-      "help": "First-time setup: Pages → NVIDIA Voice (Unofficial Beta) → Download & Activate. This switch only starts an already installed worker."
+      "help": "Allow approved install-time setup and start the installed worker on gateway startup. Enabling this switch alone never downloads a model."
     },
     "stateDir": {
       "label": "Local data directory",
@@ -58,9 +81,9 @@
     }
   },
   "controlUi": {
-    "entry": "dist/control-ui/1246646e087d8a6eeac2b205659ef13f924fde5049b136f21ec4566332fbb9e3/index.js",
+    "entry": "dist/control-ui/f026604dc81f215eb1b699c67bc7e882e5e10735ac20255b2066e32c011e7ccf/index.js",
     "styles": [
-      "dist/control-ui/1246646e087d8a6eeac2b205659ef13f924fde5049b136f21ec4566332fbb9e3/index.css"
+      "dist/control-ui/f026604dc81f215eb1b699c67bc7e882e5e10735ac20255b2066e32c011e7ccf/index.css"
     ]
   },
   "mediaUnderstandingProviderMetadata": {

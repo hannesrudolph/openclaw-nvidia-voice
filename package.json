@@ -4,7 +4,7 @@
   "private": false,
   "type": "module",
   "license": "MIT",
-  "description": "Local speech-to-text. After install on an eligible gateway: Pages → NVIDIA Voice (Unofficial Beta) → Download & Activate. Independent community plugin; not affiliated with NVIDIA.",
+  "description": "Local speech-to-text. On supported gateways, Install selects chat dictation and downloads the runtime and model. Older gateways or recovery: Pages → NVIDIA Voice → Download & Activate. Independent community plugin; not affiliated with NVIDIA.",
   "repository": {
     "type": "git",
     "url": "https://github.com/hannesrudolph/openclaw-nvidia-voice.git"

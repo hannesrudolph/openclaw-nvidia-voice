@@ -5,11 +5,20 @@ import { contract } from './contract.mjs';
 import { postProcessTranscript } from './postprocess.mjs';
 import { resolveStateDir } from './settings.mjs';
 import { createWorkerManager } from './worker-manager.mjs';
+import { consumeDictationInstall } from './install.mjs';
 
 const configSchema = {
   type: 'object',
   additionalProperties: false,
   properties: {
+    dictationInstallRequest: {
+      type: 'object', additionalProperties: false, required: ['id', 'provider', 'version'],
+      properties: {
+        id: { type: 'string', pattern: '\\S' },
+        provider: { type: 'string', pattern: '\\S' },
+        version: { type: 'string', pattern: '\\S' },
+      },
+    },
     stateDir: { type: 'string', minLength: 1, pattern: '^/' },
     model: { type: 'string' },
     autoStart: { type: 'boolean', default: true },
@@ -35,7 +44,7 @@ export function createPlugin({ managerFactory } = {}) {
   const feature = defineFeaturePlugin({
     contract,
     name: 'NVIDIA Voice (Unofficial Beta)',
-    description: 'Local speech-to-text. After install on an eligible gateway: Pages → NVIDIA Voice (Unofficial Beta) → Download & Activate. Independent community plugin; not affiliated with NVIDIA.',
+    description: 'Local speech-to-text. On supported gateways, Install selects chat dictation and downloads the runtime and model. Older gateways or recovery: Pages → NVIDIA Voice → Download & Activate. Independent community plugin; not affiliated with NVIDIA.',
     setup(api, events) {
       const pluginConfig = api.pluginConfig || {};
       const stateDir = resolveStateDir(pluginConfig);
@@ -55,9 +64,18 @@ export function createPlugin({ managerFactory } = {}) {
       }
 
       // Resident loopback worker lifecycle tied to Gateway service start/stop.
+      let generation = 0;
       api.registerService({
         id: 'openclaw-parakeet:worker',
         start() {
+          const run = generation;
+          if (pluginConfig.dictationInstallRequest !== undefined) {
+            // Keep gateway startup independent of package and model downloads.
+            consumeDictationInstall(api, manager, () => run === generation).catch((error) => {
+              api.logger?.warn?.(`NVIDIA Voice install setup failed: ${error.message}. Retry from Pages → NVIDIA Voice.`);
+            });
+            return;
+          }
           const current = manager.getSettings();
           if (current.autoStart && manager.isVenvInstalled() && manager.isModelCached(current.model)) {
             manager.startWorker({ waitForReady: false }).catch((err) => {
@@ -68,6 +86,7 @@ export function createPlugin({ managerFactory } = {}) {
           }
         },
         async stop() {
+          generation++;
           await manager.stopWorker();
         },
       });

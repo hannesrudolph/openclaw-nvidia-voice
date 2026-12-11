@@ -515,10 +515,11 @@ function mountParakeetPage(container, initialContext) {
       const left = el('div', undefined, 'pk-status-main');
       const heading = el('div', undefined, 'pk-status-heading');
       const dotCls = isActive || state.worker.ready ? 'pk-dot pk-dot--ok' : 'pk-dot pk-dot--idle';
+      const chatOnly = !isActive && state.worker.ready && routing.isStreamingLocal;
       const titleText = isActive
         ? 'Active for dictation'
         : state.worker.ready
-          ? 'Ready (using another provider)'
+          ? chatOnly ? 'Active for chat dictation' : 'Ready (using another provider)'
           : state.worker.loading ? 'Installed (worker loading)' : 'Installed (worker stopped)';
       heading.append(el('span', '', dotCls), el('h2', titleText));
       const runLabel = state.worker.ready
@@ -551,13 +552,14 @@ function mountParakeetPage(container, initialContext) {
         top.append(switcher);
       }
       if (!isActive) {
-        const activateBtn = btn(activating ? 'Activating…' : 'Use for dictation', runDownloadOrActivate, 'primary');
+        const activateBtn = btn(activating ? 'Activating…' : chatOnly ? 'Also use for batch audio' : 'Use for dictation', runDownloadOrActivate, 'primary');
         activateBtn.disabled = !canWrite || activating || switchingProvider;
         top.append(activateBtn);
       }
 
       card.append(top);
-      if (!isActive) card.append(el('p', 'Use for dictation sets this gateway’s chat microphone and batch audio routing to the installed model. No setup download is needed.', 'pk-muted'));
+      if (chatOnly) card.append(el('p', 'Chat dictation is ready. Batch audio keeps its current routing unless you change it.', 'pk-muted'));
+      else if (!isActive) card.append(el('p', 'Use for dictation sets this gateway’s chat microphone and batch audio routing to the installed model. No setup download is needed.', 'pk-muted'));
       if (state.worker.error) card.append(el('div', state.worker.error, 'pk-banner pk-banner--err'));
       return card;
     }
