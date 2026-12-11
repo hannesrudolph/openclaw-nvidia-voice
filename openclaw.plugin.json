@@ -80,6 +80,9 @@
     ],
     "selectDictationOnInstall": [
       "parakeet-local"
+    ],
+    "downloadDictationModelOnInstall": [
+      "parakeet-local"
     ]
   }
 }
