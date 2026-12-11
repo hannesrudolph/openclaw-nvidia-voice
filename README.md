@@ -2,7 +2,9 @@
 
 [Open NVIDIA Voice setup](/plugin?plugin=openclaw-parakeet&id=parakeet) (installed Control UI, gateway at the site root).
 
-**After installing the plugin:** open **Pages → NVIDIA Voice (Unofficial Beta)** and choose **Download & Activate**. On gateways with a URL prefix, use that menu rather than the link above. The listing’s **Settings** button is for advanced configuration, not setup.
+**Chat dictation:** On OpenClaw versions that support `contracts.selectDictationOnInstall`, a fresh, enabled install selects NVIDIA Voice for the chat microphone, replacing the previous dictation provider. Installation alone does not download a model or change Live Talk or batch audio. Updates and restarts leave your provider choice alone.
+
+**To prepare a model or activate on an older gateway:** open **Pages → NVIDIA Voice (Unofficial Beta)** and choose **Download & Activate**. On gateways with a URL prefix, use that menu rather than the link above. The listing’s **Settings** button is for advanced configuration, not setup.
 
 > **Independent community plugin, not an NVIDIA product.** This beta is not affiliated with, endorsed by, or sponsored by NVIDIA Corporation. The icon is original community artwork. NVIDIA released the underlying Parakeet and Nemotron speech models; the plugin runs them locally in OpenClaw.
 

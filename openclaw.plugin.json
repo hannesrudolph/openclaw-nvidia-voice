@@ -80,6 +80,9 @@
     ],
     "realtimeTranscriptionProviders": [
       "parakeet-local"
+    ],
+    "selectDictationOnInstall": [
+      "parakeet-local"
     ]
   }
 }
