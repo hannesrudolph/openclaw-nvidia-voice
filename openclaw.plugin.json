@@ -2,7 +2,7 @@
   "id": "openclaw-parakeet",
   "name": "NVIDIA Voice (Unofficial Beta)",
   "description": "Local speech-to-text. On supported gateways, Install selects chat dictation and downloads the runtime and model. Older gateways or recovery: Pages → NVIDIA Voice → Download & Activate. Independent community plugin; not affiliated with NVIDIA.",
-  "version": "1.0.0-beta.6",
+  "version": "1.0.0-beta.7",
   "categories": [
     "voice"
   ],
