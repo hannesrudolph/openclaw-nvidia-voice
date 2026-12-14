@@ -121,6 +121,7 @@ export function createPlugin({ managerFactory } = {}) {
       api.registerRealtimeTranscriptionProvider(({ createRealtimeTranscriptionWebSocketSession }) => ({
         id: 'parakeet-local',
         label: 'NVIDIA Voice (Unofficial Beta)',
+        local: true,
         aliases: ['parakeet', 'local-dictation'],
         defaultModel: selectedModel,
         isConfigured: () => Boolean(manager.getRealtimeEndpoint()),
