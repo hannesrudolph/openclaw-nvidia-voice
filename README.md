@@ -13,7 +13,7 @@
 ### From ClawHub (recommended)
 
 ```bash
-openclaw plugins install clawhub:@hannesrudolph/openclaw-nvidia-voice@1.0.0-beta.7
+openclaw plugins install clawhub:@hannesrudolph/openclaw-nvidia-voice@1.0.0-beta.8
 ```
 
 ### From GitHub
@@ -21,7 +21,7 @@ openclaw plugins install clawhub:@hannesrudolph/openclaw-nvidia-voice@1.0.0-beta
 Review the source before using this alternative. On current OpenClaw versions `--force` confirms a non-ClawHub source and allows an existing installation to be replaced.
 
 ```bash
-openclaw plugins install git:https://github.com/hannesrudolph/openclaw-nvidia-voice@v1.0.0-beta.7 --force
+openclaw plugins install git:https://github.com/hannesrudolph/openclaw-nvidia-voice@v1.0.0-beta.8 --force
 ```
 
 For manual setup on a supported gateway with enough RAM and disk, network access for downloads, and permission to change configuration, **Download & Activate** is the single setup action. Keep the setup page open: once the worker is ready, that click selects the local model for this gateway’s chat microphone and batch audio. If you leave during the download, setup continues without changing routing; return and choose **Use for dictation**. A gateway with the selected model and runtime already installed can use that button without repeating setup. If the gateway configuration changes in the meantime, review the new routing before activating. Installation and any browser microphone permission prompt are separate. In a chat, click **Dictation**, speak, then **Stop and keep text** to leave the transcript as an unsent draft.
@@ -33,7 +33,7 @@ This is a package rename, not a second provider. Existing bookmarks (`/plugin?pl
 If you already have `@hannesrudolph/openclaw-parakeet`, **replace it; don’t install two copies or uninstall the old ID afterward**. For an ordinary managed install, back up the profile configuration and note the current model, microphone provider and batch routing. Run these commands with the CLI for that gateway (add `--profile <name>` before `plugins` for a named profile):
 
 ```sh
-openclaw plugins install 'clawhub:@hannesrudolph/openclaw-nvidia-voice@1.0.0-beta.7' --force --no-enable
+openclaw plugins install 'clawhub:@hannesrudolph/openclaw-nvidia-voice@1.0.0-beta.8' --force --no-enable
 openclaw plugins inspect openclaw-parakeet --json
 ```
 
@@ -109,7 +109,7 @@ uv run --isolated --python 3.12 --with numpy --with aiohttp --with imageio-ffmpe
 
 ## Beta Notes & Feedback
 
-This release is **1.0.0-beta.7**. Please report issues or hardware/platform feedback on [GitHub Issues](https://github.com/hannesrudolph/openclaw-nvidia-voice/issues).
+This release is **1.0.0-beta.8**. Please report issues or hardware/platform feedback on [GitHub Issues](https://github.com/hannesrudolph/openclaw-nvidia-voice/issues).
 
 ## License & Attribution
 
