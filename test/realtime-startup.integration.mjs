@@ -113,6 +113,7 @@ async function workerFixture(t, { ready: initialReady = false, announceSession =
     registerRealtimeTranscriptionProvider(factory) {
       const provider = factory({ createRealtimeTranscriptionWebSocketSession });
       assert.equal(provider.defaultModel, model);
+      assert.equal(provider.local, true);
       newSession = () => {
         const candidate = provider.createSession({ onTranscript: text => transcripts.push(text), onError: error => errors.push(error.message) });
         sessions.add(candidate);
